@@ -65,9 +65,9 @@ class NetworksApi(
         var st = up(id)
         onStatus(st)
         var polls = 0
-        val tailnet = kind == Networks.TAILSCALE
-        val max = if (tailnet) Networks.TS_TEST_POLLS else Networks.TEST_POLLS
-        fun pending(s: NetStatus) = Networks.state(s, kind).let { it == NetState.STARTING || (!tailnet && it == NetState.WAITING) }
+        val asyncJoin = kind == Networks.TAILSCALE || kind == Networks.ZEROTIER
+        val max = if (asyncJoin) Networks.TS_TEST_POLLS else Networks.TEST_POLLS
+        fun pending(s: NetStatus) = Networks.state(s, kind).let { it == NetState.STARTING || (!asyncJoin && it == NetState.WAITING) }
         while (polls < max && pending(st)) {
             pause(1000)
             st = status(id) ?: st

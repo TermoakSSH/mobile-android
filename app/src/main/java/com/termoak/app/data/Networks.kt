@@ -128,7 +128,16 @@ data class TsConfig(
     val ephemeral: Boolean? = null,
 )
 
-/** What an update does with the stored secret (Tailscale's auth key). */
+/** ZeroTier settings of a network (`zerotier`). */
+data class ZtConfig(
+    val networkId: String = "",
+    val centralUrl: String? = null,
+)
+
+/** Why ZeroTier settings can't be saved. */
+enum class ZtProblem { NETWORK_ID, CENTRAL_URL, API_TOKEN, TOKEN_MISSING }
+
+/** What an update does with the stored secret (Tailscale's auth key or ZeroTier's API token). */
 sealed interface SecretChange {
     /** No `secret` in the body: the stored one stays. */
     data object Keep : SecretChange
@@ -162,9 +171,12 @@ data class NetworkItem(
     val json: String,
     /** Tailscale settings (kind `tailscale`). */
     val tailscale: TsConfig? = null,
+    /** ZeroTier settings (kind `zerotier`). */
+    val zerotier: ZtConfig? = null,
 ) {
     val isWireguard: Boolean get() = kind == Networks.WIREGUARD
     val isTailscale: Boolean get() = kind == Networks.TAILSCALE
+    val isZerotier: Boolean get() = kind == Networks.ZEROTIER
 }
 
 /** A device of a network (`GET /networks/{id}/peers`); WireGuard: its configured peers. */
@@ -533,6 +545,9 @@ object Networks {
             tailscale = o.optJSONObject("tailscale")?.let { ts ->
                 TsConfig(ts.str("control_url"), ts.str("hostname"), ts.optJSONArray("tags").strings(), ts.bool("ephemeral"))
             },
+            zerotier = o.optJSONObject("zerotier")?.let { zt ->
+                ZtConfig(zt.optString("network_id", ""), zt.str("central_url"))
+            },
         )
     }
 
@@ -702,6 +717,76 @@ object Networks {
     /** The node's address and the devices it sees ("100.64.0.3 · 4 devices"); [devices] makes the count's text. */
     fun tailnetSummary(status: NetStatus, devices: (Int) -> String): String =
         listOfNotNull(status.nodeAddresses.firstOrNull(), devices(status.peerCount ?: 0)).joinToString(" · ")
+
+    // ----- ZeroTier -----
+
+    private val ZT_NWID = Regex("^[0-9a-fA-F]{16}$")
+
+    /** Checks ZeroTier settings and an optional Central API token before saving. */
+    fun zerotierProblem(networkId: String, centralUrl: String?, apiToken: String?): ZtProblem? {
+        if (!ZT_NWID.matches(networkId.trim())) return ZtProblem.NETWORK_ID
+        val url = centralUrl?.trim().orEmpty()
+        if (url.isNotEmpty()) {
+            val rest = url.removePrefix("https://").takeIf { it != url } ?: url.removePrefix("http://").takeIf { it != url }
+                ?: return ZtProblem.CENTRAL_URL
+            val authority = rest.substringBefore('/')
+            if (authority.isEmpty() || authority.contains('@') || url.contains('?') || url.contains('#') ||
+                url.any { it.isWhitespace() || it.isISOControl() }
+            ) return ZtProblem.CENTRAL_URL
+        }
+        val tok = apiToken?.trim()
+        if (!tok.isNullOrEmpty() && (tok.length > 1024 || tok.any { it.code !in 0x21..0x7e })) return ZtProblem.API_TOKEN
+        return null
+    }
+
+    /** Body of a ZeroTier network's create (`vaultId` set) or update ([base]). */
+    fun zerotierBody(base: String?, vaultId: String?, name: String, description: String, zt: ZtConfig, secret: SecretChange): String {
+        val o = base?.let { JSONObject(it) } ?: JSONObject()
+        o.remove("id")
+        o.put("name", name)
+        o.put("description", description)
+        o.put("kind", ZEROTIER)
+        val z = o.optJSONObject("zerotier") ?: JSONObject()
+        z.put("network_id", zt.networkId.trim().lowercase())
+        z.put("central_url", zt.centralUrl?.let { cleanControlUrl(it) }?.ifEmpty { null } ?: JSONObject.NULL)
+        o.put("zerotier", z)
+        if (vaultId != null) o.put("vault_id", vaultId)
+        when (secret) {
+            SecretChange.Keep -> o.remove("secret")
+            is SecretChange.Set -> o.put("secret", JSONObject().put("api_token", secret.authKey.trim()))
+            SecretChange.Clear -> o.put("secret", JSONObject.NULL)
+        }
+        return o.toString()
+    }
+
+    /** Summary of a connected ZeroTier network ("CorpZT · 10.147.20.5/24"). */
+    fun zerotierSummary(status: NetStatus): String =
+        listOfNotNull(status.tailnet?.takeIf { it.isNotBlank() }, status.nodeAddresses.firstOrNull())
+            .joinToString(" · ")
+            .ifEmpty { status.nodeId.orEmpty() }
+
+    /** Text of a ZeroTier settings problem. */
+    fun ztProblemText(p: ZtProblem): UiText = when (p) {
+        ZtProblem.NETWORK_ID -> uiText(R.string.networks_zt_error_network_id)
+        ZtProblem.CENTRAL_URL -> uiText(R.string.networks_zt_error_central_url)
+        ZtProblem.API_TOKEN -> uiText(R.string.networks_zt_error_api_token)
+        ZtProblem.TOKEN_MISSING -> uiText(R.string.networks_zt_error_token_missing)
+    }
+
+    /** Text of an error of a ZeroTier network [name] on its screens (Test, members). */
+    fun zerotierErrorText(code: String, detailsJson: String?, message: String?, name: String): UiText? {
+        val d = runCatching { JSONObject(detailsJson ?: "{}") }.getOrElse { JSONObject() }
+        val netd = d.optString("netd_code", "")
+        val msg = message.orEmpty()
+        return when {
+            code == "network_dial_failed" && netd == "needs_auth" -> uiText(R.string.networks_zt_error_approval, name)
+            code == "network_dial_failed" && netd == "network_error" -> uiText(R.string.networks_zt_error_network_error, name, tailscaleReason(msg))
+            code == "network_dial_failed" && netd == "timeout" -> uiText(R.string.networks_zt_error_timeout)
+            code == "network_dial_failed" && netd == "limit" -> uiText(R.string.networks_zt_error_limit)
+            code == "network_unavailable" && netd == "unsupported_kind" -> uiText(R.string.networks_zt_unsupported)
+            else -> null
+        }
+    }
 
     /** `nas.tail1234.ts.net.` → `nas.tail1234.ts.net` (lowercase). */
     private fun bare(s: String?): String = s.orEmpty().trim().trimEnd('.').lowercase()
@@ -969,6 +1054,9 @@ object Networks {
         if (n.isTailscale) {
             ApiErrors.of(e)?.let { info -> tailscaleErrorText(info.code, info.detailsJson, info.message, n.name)?.let { return it } }
         }
+        if (n.isZerotier) {
+            ApiErrors.of(e)?.let { info -> zerotierErrorText(info.code, info.detailsJson, info.message, n.name)?.let { return it } }
+        }
         return e.toUiText(fallback)
     }
 
@@ -1002,6 +1090,18 @@ object Networks {
         // A security key: its code, or the server's English text (the device's answer).
         com.termoak.app.sk.SkErrors.Code.parse(code)?.let { return com.termoak.app.sk.SkErrors.text(it, t.error) }
         t.error?.let { e -> com.termoak.app.sk.SkErrors.serverText(e)?.let { return it } }
+        // A ZeroTier network says more: netd's English reason, in words.
+        if (code == "network_dial_failed" && t.networkKind == ZEROTIER && !t.error.isNullOrBlank()) {
+            val e = t.error
+            return when {
+                e.contains("waits for authorization") || e.contains("not authorized") ->
+                    uiText(R.string.networks_zt_error_approval, t.networkName ?: "")
+                e.contains("is still starting") -> uiText(R.string.networks_zt_error_timeout)
+                e.contains("could not start") && t.networkName != null ->
+                    uiText(R.string.networks_zt_error_network_error, t.networkName, tailscaleReason(e))
+                else -> UiText.Raw(e.replaceFirstChar { it.uppercase() })
+            }
+        }
         // A tailnet says more: netd's English reason (the test carries no netd_code), in words.
         if (code == "network_dial_failed" && t.networkKind == TAILSCALE && !t.error.isNullOrBlank()) {
             val e = t.error

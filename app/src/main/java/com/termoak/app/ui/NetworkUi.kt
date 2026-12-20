@@ -108,14 +108,17 @@ internal fun NetworkField(
                 val handshake = when {
                     net.kind == Networks.TAILSCALE && state == NetState.UP && status != null ->
                         " · " + Networks.tailnetSummary(status) { resources.getQuantityString(R.plurals.networks_ts_devices, it, it) }
+                    net.kind == Networks.ZEROTIER && state == NetState.UP && status != null ->
+                        Networks.zerotierSummary(status).takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
                     else -> status?.lastHandshakeAt?.let { " · " + stringResource(R.string.networks_handshake, relativeTime(it)) } ?: ""
                 }
                 val from = (chosen as? NetworkChoice.Inherit)?.inherited?.let { stringResource(R.string.networks_picker_inherited_from, it.group.name) + " " } ?: ""
                 from + "${Networks.kindLabel(net.kind)} · ${stateLabel(state, kind = net.kind)}$handshake. " + stringResource(R.string.networks_picker_how)
             }
         }
-        // A host in a tailnet: what its address can be.
+        // A host in a tailnet or ZeroTier network: what its address can be.
         val tailnet = net?.kind == Networks.TAILSCALE && hostAddress != null
+        val zerotier = net?.kind == Networks.ZEROTIER && hostAddress != null
         Text(
             hint, Modifier.padding(horizontal = if (outlined) 0.dp else 16.dp, vertical = 2.dp),
             style = MaterialTheme.typography.bodySmall,
@@ -124,6 +127,12 @@ internal fun NetworkField(
         if (tailnet) {
             Text(
                 stringResource(R.string.networks_ts_address_hint), Modifier.padding(horizontal = if (outlined) 0.dp else 16.dp).testTag("tailnet-address-hint"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (zerotier) {
+            Text(
+                stringResource(R.string.networks_zt_address_hint), Modifier.padding(horizontal = if (outlined) 0.dp else 16.dp).testTag("zerotier-address-hint"),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

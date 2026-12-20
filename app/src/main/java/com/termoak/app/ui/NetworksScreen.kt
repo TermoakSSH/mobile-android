@@ -304,6 +304,15 @@ fun NetworksScreen(app: TermoakApp, nav: NavHostController, accountId: String?) 
         else -> uiText(R.string.networks_test_state, n.name, resources.getString(stateRes(Networks.state(st, n.kind), kind = n.kind)))
     }
 
+    /** What Test found in a ZeroTier network. */
+    fun zerotierResult(n: NetworkItem, st: com.termoak.app.data.NetStatus): UiText = when (Networks.state(st, n.kind)) {
+        NetState.UP -> uiText(R.string.networks_zt_test_ok, n.name, Networks.zerotierSummary(st).ifEmpty { n.name })
+        NetState.NEEDS_AUTH -> uiText(R.string.networks_zt_test_approval, n.name, st.nodeId ?: "—")
+        NetState.STARTING -> uiText(R.string.networks_zt_test_starting, n.name)
+        NetState.ERROR -> uiText(R.string.networks_ts_test_error, n.name, (st.message ?: "").replaceFirstChar { it.uppercase() })
+        else -> uiText(R.string.networks_test_state, n.name, resources.getString(stateRes(Networks.state(st, n.kind), kind = n.kind)))
+    }
+
     fun test(n: NetworkItem) {
         val a = api ?: return
         busy = n.id
@@ -313,6 +322,11 @@ fun NetworksScreen(app: TermoakApp, nav: NavHostController, accountId: String?) 
                 if (n.isTailscale) {
                     say(tailnetResult(n, st))
                     // A login or an approval: follow it while the screen is open.
+                    if (st.state == "needs_auth" && canEdit(n)) watching = n.id
+                    return@launch
+                }
+                if (n.isZerotier) {
+                    say(zerotierResult(n, st))
                     if (st.state == "needs_auth" && canEdit(n)) watching = n.id
                     return@launch
                 }
@@ -339,7 +353,12 @@ fun NetworksScreen(app: TermoakApp, nav: NavHostController, accountId: String?) 
         val a = api ?: return@LaunchedEffect
         val last = a.watchLogin(id) { NetworkBook.setStatus(id, it) }
         val n = networks?.firstOrNull { it.id == id }
-        if (last != null && n != null && last.state == "up") say(uiText(R.string.networks_ts_test_ok, n.name, summary(last)))
+        if (last != null && n != null && last.state == "up") {
+            say(
+                if (n.isZerotier) uiText(R.string.networks_zt_test_ok, n.name, Networks.zerotierSummary(last).ifEmpty { n.name })
+                else uiText(R.string.networks_ts_test_ok, n.name, summary(last)),
+            )
+        }
         if (watching == id) watching = null
     }
 
@@ -552,7 +571,7 @@ fun NetworksScreen(app: TermoakApp, nav: NavHostController, accountId: String?) 
                 say(uiText(R.string.networks_host_added, label))
                 account?.let { app.accounts.sync(it.id) }
                 // A tailnet: back to its devices, the new host marked.
-                if (n.isTailscale) peersOf = n
+                if (n.isTailscale || n.isZerotier) peersOf = n
                 null
             } catch (e: Exception) {
                 e.toUiText(R.string.networks_host_add_failed)
@@ -564,7 +583,7 @@ fun NetworksScreen(app: TermoakApp, nav: NavHostController, accountId: String?) 
         ConfirmDialog(
             title = stringResource(R.string.networks_delete_title, n.name),
             text = stringResource(R.string.networks_delete_message) +
-                (if (n.isTailscale) " " + stringResource(R.string.networks_ts_delete_note) else "") +
+                (if (n.isTailscale) " " + stringResource(R.string.networks_ts_delete_note) else if (n.isZerotier) " " + stringResource(R.string.networks_zt_delete_note) else "") +
                 (if (users > 0) "\n\n" + pluralStringResource(R.plurals.networks_delete_hosts, users, users) else ""),
             confirm = stringResource(R.string.common_delete), destructive = true, onDismiss = { deleting = null },
         ) {
@@ -654,6 +673,13 @@ internal fun NetworkRow(n: NetworkItem, vault: String, busy: Boolean, available:
                         status?.takeIf { state == NetState.UP && available }?.let { tailnetSummaryText(it, short = true) },
                         stringResource(R.string.networks_ts_control_line, Networks.controlServerLabel(n.tailscale?.controlUrl)),
                         if (n.secretHidden) null else stringResource(if (n.hasSecret) R.string.networks_ts_with_key else R.string.networks_ts_without_key),
+                        traffic(status?.rxBytes, status?.txBytes)?.takeIf { available },
+                    )
+                } else if (n.isZerotier) {
+                    listOfNotNull(
+                        status?.takeIf { state == NetState.UP && available }?.let { Networks.zerotierSummary(it).takeIf { s -> s.isNotEmpty() } },
+                        n.zerotier?.networkId?.takeIf { it.isNotEmpty() },
+                        if (n.secretHidden) null else stringResource(if (n.hasSecret) R.string.networks_zt_with_token else R.string.networks_zt_without_token),
                         traffic(status?.rxBytes, status?.txBytes)?.takeIf { available },
                     )
                 } else {
@@ -764,9 +790,20 @@ internal fun NetworkDetail(
             // State in the server.
             Text(stringResource(R.string.networks_detail_state), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleSmall)
             if (!available) {
-                Note(stringResource(if (n.isTailscale) R.string.networks_ts_unsupported else R.string.error_unsupported_kind), warn = true)
+                Note(
+                    stringResource(
+                        when {
+                            n.isTailscale -> R.string.networks_ts_unsupported
+                            n.isZerotier -> R.string.networks_zt_unsupported
+                            else -> R.string.error_unsupported_kind
+                        },
+                    ),
+                    warn = true,
+                )
             } else if (n.isTailscale) {
                 TailnetState(n, status, state, editor, watching, onLogin, onOtherKey)
+            } else if (n.isZerotier) {
+                ZerotierState(n, status, state, editor, watching, onCopied, onOtherKey)
             } else {
                 Text(
                     stateHint(state) + (status?.message?.takeIf { state == NetState.ERROR }?.let { " ($it)" } ?: ""),
@@ -790,9 +827,23 @@ internal fun NetworkDetail(
                     }
                 }
                 Text(
-                    stringResource(if (n.isTailscale) R.string.networks_ts_test_hint else R.string.networks_test_hint), Modifier.padding(top = 4.dp),
+                    stringResource(if (n.isTailscale || n.isZerotier) R.string.networks_ts_test_hint else R.string.networks_test_hint), Modifier.padding(top = 4.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            // ZeroTier settings.
+            if (n.isZerotier) {
+                val zt = n.zerotier ?: com.termoak.app.data.ZtConfig()
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                Text(stringResource(R.string.networks_detail_configuration), style = MaterialTheme.typography.titleSmall)
+                Fact(stringResource(R.string.networks_zt_detail_network_id), zt.networkId)
+                zt.centralUrl?.takeIf { it.isNotBlank() }?.let { Fact(stringResource(R.string.networks_zt_detail_controller), it) }
+                if (!n.secretHidden) {
+                    Fact(
+                        stringResource(R.string.networks_zt_form_token),
+                        stringResource(if (n.hasSecret) R.string.networks_zt_with_token else R.string.networks_zt_without_token),
+                    )
+                }
             }
             // A tailnet's settings.
             if (n.isTailscale) {
@@ -879,7 +930,16 @@ internal fun NetworkDetail(
                 if (available) {
                     OutlinedButton(onClick = onPeers, modifier = Modifier.padding(top = 8.dp).testTag("network-peers")) {
                         Icon(Icons.Outlined.Devices, null, Modifier.size(18.dp))
-                        Text(stringResource(if (n.isTailscale) R.string.networks_ts_action_devices else R.string.networks_peers_show), Modifier.padding(start = 6.dp))
+                        Text(
+                            stringResource(
+                                when {
+                                    n.isZerotier -> R.string.networks_zt_action_members
+                                    n.isTailscale -> R.string.networks_ts_action_devices
+                                    else -> R.string.networks_peers_show
+                                },
+                            ),
+                            Modifier.padding(start = 6.dp),
+                        )
                     }
                 }
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -986,6 +1046,86 @@ private fun TailnetState(
         }
         else -> Text(
             stateHint(state, Networks.TAILSCALE), Modifier.padding(top = 2.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** A ZeroTier network's state on its detail sheet. */
+@Composable
+private fun ZerotierState(
+    n: NetworkItem,
+    status: NetStatus?,
+    state: NetState,
+    editor: Boolean,
+    watching: Boolean,
+    onCopied: () -> Unit,
+    onOtherToken: () -> Unit,
+) {
+    val context = LocalContext.current
+    when (state) {
+        NetState.UP -> {
+            val st = status ?: return
+            val sum = Networks.zerotierSummary(st)
+            if (sum.isNotEmpty()) {
+                Text(stringResource(R.string.networks_zt_up_line, sum), Modifier.padding(top = 2.dp).testTag("zerotier-summary"), style = MaterialTheme.typography.bodyMedium, color = Brand.Green)
+            }
+            n.zerotier?.networkId?.takeIf { it.isNotEmpty() }?.let { Fact(stringResource(R.string.networks_zt_detail_network_id), it) }
+            st.tailnet?.takeIf { it.isNotBlank() }?.let { Fact(stringResource(R.string.networks_zt_detail_name), it) }
+            st.nodeId?.takeIf { it.isNotBlank() }?.let { Fact(stringResource(R.string.networks_zt_detail_node_id), it) }
+            st.nodeAddresses.takeIf { it.isNotEmpty() }?.let { Fact(stringResource(R.string.networks_detail_node_addresses), it.joinToString(", ")) }
+            traffic(st.rxBytes, st.txBytes)?.let { Fact(stringResource(R.string.networks_detail_traffic), it) }
+            st.streams?.takeIf { it > 0 }?.let { Fact(stringResource(R.string.networks_detail_streams), it.toString()) }
+        }
+        NetState.NEEDS_AUTH -> StateBox(stringResource(R.string.networks_zt_approval_title), Brand.Amber, Modifier.testTag("zerotier-approval")) {
+            val nwid = n.zerotier?.networkId?.takeIf { it.isNotEmpty() } ?: "—"
+            Text(stringResource(R.string.networks_zt_approval_text, nwid), style = MaterialTheme.typography.bodySmall)
+            status?.nodeId?.takeIf { it.isNotBlank() }?.let { nid ->
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SelectionContainer {
+                        Text(nid, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Node ID", nid))
+                        onCopied()
+                    }) {
+                        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
+                        Text(stringResource(R.string.common_copy), Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+            status?.lastError?.takeIf { it.isNotBlank() }?.let {
+                Text(stringResource(R.string.networks_ts_error_details, it), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            }
+            if (watching) {
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.networks_zt_approval_waiting), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (editor) {
+                OutlinedButton(onClick = onOtherToken, modifier = Modifier.padding(top = 8.dp).testTag("zerotier-other-token")) {
+                    Icon(Icons.Outlined.Key, null, Modifier.size(16.dp))
+                    Text(stringResource(R.string.networks_zt_error_other_token), Modifier.padding(start = 6.dp))
+                }
+            }
+        }
+        NetState.ERROR -> StateBox(stringResource(R.string.networks_state_error), Brand.Red, Modifier.testTag("zerotier-error")) {
+            val message = status?.message?.trim()?.takeIf { it.isNotEmpty() }
+            Text((message ?: stringResource(R.string.networks_state_error_hint)).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall)
+            status?.lastError?.takeIf { message == null || !message.contains(it) }?.let {
+                Text(stringResource(R.string.networks_ts_error_details, it), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            }
+            if (editor) {
+                OutlinedButton(onClick = onOtherToken, modifier = Modifier.padding(top = 8.dp).testTag("zerotier-other-token")) {
+                    Icon(Icons.Outlined.Key, null, Modifier.size(16.dp))
+                    Text(stringResource(R.string.networks_zt_error_other_token), Modifier.padding(start = 6.dp))
+                }
+            }
+        }
+        else -> Text(
+            stateHint(state, Networks.ZEROTIER), Modifier.padding(top = 2.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -1111,7 +1251,7 @@ private fun PeersSheet(
     suspend fun load() {
         try {
             val list = api?.peers(n.id) ?: emptyList()
-            if (n.isTailscale) hosts = api?.hosts(n.vaultId) ?: emptyList()
+            if (n.isTailscale || n.isZerotier) hosts = api?.hosts(n.vaultId) ?: emptyList()
             peers = list
         } catch (e: Exception) {
             val info = com.termoak.app.data.ApiErrors.of(e)
@@ -1127,6 +1267,7 @@ private fun PeersSheet(
             Text(
                 stringResource(
                     when {
+                        n.isZerotier -> R.string.networks_zt_peers_hint
                         n.isTailscale -> R.string.networks_ts_peers_hint
                         n.isWireguard -> R.string.networks_peers_hint_wireguard
                         else -> R.string.networks_peers_hint
@@ -1144,7 +1285,7 @@ private fun PeersSheet(
                     if (needsLogin) StateBox(stringResource(R.string.networks_ts_peers_needs_login), Brand.Amber) { Text(error!!.asString(), style = MaterialTheme.typography.bodySmall) }
                     else MessageBox(error!!.asString(), isError = true)
                 }
-                n.isTailscale -> TailnetDevices(
+                n.isTailscale || n.isZerotier -> TailnetDevices(
                     list, hosts, n, editor, adding,
                     onAdd = { p -> onAdd(p.deviceAddress?.let { HostAddress(it, true, it) }, p.name) },
                     onAddIn = { route -> onAdd(Networks.hostAddresses(NetPeer(addresses = listOf(route))).firstOrNull(), null) },
@@ -1336,6 +1477,7 @@ private fun AddNetworkHostDialog(n: NetworkItem, at: HostAddress?, initialLabel:
                     label = { Text(stringResource(R.string.networks_add_host_address)) }, singleLine = true,
                     supportingText = when {
                         at != null && !at.exact -> { { Text(stringResource(R.string.networks_add_host_in_subnet, at.source)) } }
+                        n.isZerotier -> { { Text(stringResource(R.string.networks_zt_address_hint)) } }
                         n.isTailscale -> { { Text(stringResource(R.string.networks_ts_address_hint)) } }
                         else -> null
                     },
@@ -1436,6 +1578,13 @@ internal fun NetworkFormPage(
     val keyNote = stringResource(R.string.networks_form_conf_key_kept)
     var kind by remember { mutableStateOf(editing?.kind ?: Networks.WIREGUARD) }
     val tailscaleOffered = Networks.TAILSCALE in kinds
+    val zerotierOffered = Networks.ZEROTIER in kinds
+    // ZeroTier.
+    val zt0 = editing?.zerotier ?: com.termoak.app.data.ZtConfig()
+    var ztNetworkId by remember { mutableStateOf(zt0.networkId) }
+    var ztCentralUrl by remember { mutableStateOf(zt0.centralUrl ?: "") }
+    var ztToken by remember { mutableStateOf("") }
+    var ztAdvanced by remember { mutableStateOf(zt0.centralUrl != null) }
     // Tailscale / Headscale.
     val ts0 = editing?.tailscale ?: com.termoak.app.data.TsConfig()
     var headscale by remember { mutableStateOf(ts0.controlUrl != null) }
@@ -1523,8 +1672,30 @@ internal fun NetworkFormPage(
         )
     }
 
+    fun zerotierPlan(): NetworkPlan? {
+        if (name.isBlank()) { error = uiText(R.string.networks_form_error_name); return null }
+        if (editing == null && vault == null) { error = uiText(R.string.networks_form_no_vault); return null }
+        val url = Networks.cleanControlUrl(ztCentralUrl).ifEmpty { null }
+        val tok = ztToken.trim()
+        val problem = Networks.zerotierProblem(ztNetworkId, url, tok.takeIf { keyMode == KeyMode.NEW })
+            ?: com.termoak.app.data.ZtProblem.TOKEN_MISSING.takeIf { keyMode == KeyMode.NEW && editing != null && tok.isEmpty() }
+        if (problem != null) { error = Networks.ztProblemText(problem); return null }
+        val secret = when {
+            keyMode == KeyMode.NEW && tok.isNotEmpty() -> com.termoak.app.data.SecretChange.Set(tok)
+            keyMode == KeyMode.REMOVE -> com.termoak.app.data.SecretChange.Clear
+            else -> com.termoak.app.data.SecretChange.Keep
+        }
+        val zt = com.termoak.app.data.ZtConfig(networkId = ztNetworkId.trim().lowercase(), centralUrl = url)
+        return NetworkPlan(
+            Networks.zerotierBody(editing?.json, if (editing == null) vault else null, name.trim(), description.trim(), zt, secret),
+            generate = false, replace = false,
+            test = editing == null || secret is com.termoak.app.data.SecretChange.Set,
+        )
+    }
+
     fun plan(): NetworkPlan? {
         if (kind == Networks.TAILSCALE) return tailscalePlan()
+        if (kind == Networks.ZEROTIER) return zerotierPlan()
         val c = when (val r = read) {
             null -> { error = uiText(R.string.networks_form_error_conf); return null }
             is ConfRead.Bad -> { error = Networks.confErrorText(r.error); return null }
@@ -1597,7 +1768,17 @@ internal fun NetworkFormPage(
                         },
                         modifier = Modifier.testTag("network-kind-tailscale"),
                     )
-                    FilterChip(false, {}, enabled = false, label = { Text(stringResource(R.string.networks_form_kind_soon, "ZeroTier")) })
+                    FilterChip(
+                        kind == Networks.ZEROTIER, { kind = Networks.ZEROTIER; error = null },
+                        enabled = if (editing != null) editing.isZerotier else zerotierOffered,
+                        label = {
+                            Text(
+                                if (zerotierOffered || editing?.isZerotier == true) "ZeroTier"
+                                else stringResource(R.string.networks_form_kind_soon, "ZeroTier"),
+                            )
+                        },
+                        modifier = Modifier.testTag("network-kind-zerotier"),
+                    )
                 }
                 OutlinedTextField(
                     name, { name = it.take(100) }, Modifier.fillMaxWidth().testTag("network-name"),
@@ -1626,6 +1807,18 @@ internal fun NetworkFormPage(
                     label = { Text(stringResource(R.string.networks_form_description)) },
                     placeholder = { Text(stringResource(R.string.networks_form_description_placeholder)) }, singleLine = true,
                 )
+                if (kind == Networks.ZEROTIER) {
+                    ZerotierFields(
+                        editing = editing,
+                        networkId = ztNetworkId, onNetworkId = { ztNetworkId = it.trim().take(16) },
+                        keyModes = keyModes, keyMode = keyMode, onKeyMode = { keyMode = it },
+                        apiToken = ztToken, onApiToken = { ztToken = it },
+                        advanced = ztAdvanced, onAdvanced = { ztAdvanced = it },
+                        centralUrl = ztCentralUrl, onCentralUrl = { ztCentralUrl = it },
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    return@Column
+                }
                 if (kind == Networks.TAILSCALE) {
                     TailscaleFields(
                         editing = editing, headscale = headscale, onHeadscale = { headscale = it },
@@ -1870,6 +2063,91 @@ private fun TailscaleFields(
                 },
             ),
             Modifier.testTag("ts-ephemeral-note"), style = MaterialTheme.typography.bodySmall, color = muted,
+        )
+    }
+    Text(stringResource(R.string.networks_ts_form_secret_note), style = MaterialTheme.typography.bodySmall, color = muted)
+}
+
+/** The ZeroTier part of the network form: 16-hex Network ID, optional Central API token, and Advanced controller URL. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ZerotierFields(
+    editing: NetworkItem?,
+    networkId: String,
+    onNetworkId: (String) -> Unit,
+    keyModes: List<KeyMode>,
+    keyMode: KeyMode,
+    onKeyMode: (KeyMode) -> Unit,
+    apiToken: String,
+    onApiToken: (String) -> Unit,
+    advanced: Boolean,
+    onAdvanced: (Boolean) -> Unit,
+    centralUrl: String,
+    onCentralUrl: (String) -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    OutlinedTextField(
+        networkId, onNetworkId, Modifier.fillMaxWidth().testTag("zt-network-id"),
+        label = { Text(stringResource(R.string.networks_zt_form_network_id)) },
+        placeholder = { Text("8056c2e21c000001", fontFamily = FontFamily.Monospace) },
+        supportingText = { Text(stringResource(R.string.networks_zt_form_network_id_hint)) },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+    )
+    if (editing != null) {
+        Text(stringResource(R.string.networks_zt_form_token), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            keyModes.forEach { m ->
+                val label = when (m) {
+                    KeyMode.KEEP -> R.string.networks_zt_form_token_keep
+                    KeyMode.NEW -> if (editing.hasSecret) R.string.networks_zt_form_token_new else R.string.networks_zt_form_token_add
+                    KeyMode.REMOVE -> R.string.networks_zt_form_token_remove
+                    KeyMode.NONE -> R.string.networks_zt_form_token_none
+                }
+                FilterChip(keyMode == m, { onKeyMode(m) }, label = { Text(stringResource(label)) }, modifier = Modifier.testTag("zt-token-${m.name.lowercase()}"))
+            }
+        }
+        val modeHint = when (keyMode) {
+            KeyMode.KEEP -> R.string.networks_zt_form_token_keep_hint
+            KeyMode.REMOVE -> R.string.networks_zt_form_token_remove_hint
+            KeyMode.NONE -> R.string.networks_zt_form_token_none_hint
+            KeyMode.NEW -> R.string.networks_zt_form_token_new_hint
+        }
+        Text(stringResource(modeHint), style = MaterialTheme.typography.bodySmall, color = muted)
+    }
+    if (keyMode == KeyMode.NEW) {
+        var reveal by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            apiToken, onApiToken, Modifier.fillMaxWidth().testTag("zt-api-token"),
+            label = { Text(stringResource(if (editing != null) R.string.networks_zt_form_token_new_label else R.string.networks_zt_form_token_optional)) },
+            placeholder = { Text("…", fontFamily = FontFamily.Monospace) },
+            supportingText = { Text(stringResource(R.string.networks_zt_form_token_hint)) },
+            singleLine = true,
+            visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { reveal = !reveal }) {
+                    Icon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, stringResource(R.string.common_show))
+                }
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        )
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable { onAdvanced(!advanced) }.padding(vertical = 4.dp).testTag("zt-advanced"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.networks_ts_form_advanced), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = muted)
+        Icon(if (advanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = muted)
+    }
+    if (advanced) {
+        OutlinedTextField(
+            centralUrl, onCentralUrl, Modifier.fillMaxWidth().testTag("zt-central-url"),
+            label = { Text(stringResource(R.string.networks_zt_form_central_url)) },
+            placeholder = { Text("https://api.zerotier.com") },
+            supportingText = { Text(stringResource(R.string.networks_zt_form_central_url_hint)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         )
     }
     Text(stringResource(R.string.networks_ts_form_secret_note), style = MaterialTheme.typography.bodySmall, color = muted)
