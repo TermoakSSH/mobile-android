@@ -135,21 +135,40 @@ internal fun FilePreviewDialog(
                             when {
                                 t == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                                 t.binary -> Hint(stringResource(R.string.files_preview_binary))
-                                editing -> BasicTextField(
-                                    edited.orEmpty(), { edited = it },
-                                    Modifier.fillMaxSize().padding(12.dp),
-                                    textStyle = TextStyle(
-                                        fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-                                )
-                                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                    Text(
-                                        t.text, Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-                                        fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false,
+                                editing -> {
+                                    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                                    val fileName = preview.file.name
+                                    val visual = remember(fileName, dark) {
+                                        androidx.compose.ui.text.input.VisualTransformation { raw ->
+                                            androidx.compose.ui.text.input.TransformedText(
+                                                com.termoak.app.files.SyntaxHighlight.highlight(raw.text, fileName, dark),
+                                                androidx.compose.ui.text.input.OffsetMapping.Identity,
+                                            )
+                                        }
+                                    }
+                                    BasicTextField(
+                                        edited.orEmpty(), { edited = it },
+                                        Modifier.fillMaxSize().padding(12.dp),
+                                        textStyle = TextStyle(
+                                            fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        visualTransformation = visual,
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                                     )
-                                    if (!t.whole) Hint(stringResource(R.string.files_preview_truncated))
+                                }
+                                else -> {
+                                    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                                    val highlighted = remember(t.text, preview.file.name, dark) {
+                                        com.termoak.app.files.SyntaxHighlight.highlight(t.text, preview.file.name, dark)
+                                    }
+                                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        Text(
+                                            highlighted, Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
+                                            fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false,
+                                        )
+                                        if (!t.whole) Hint(stringResource(R.string.files_preview_truncated))
+                                    }
                                 }
                             }
                         }

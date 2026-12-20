@@ -43,6 +43,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -251,10 +253,16 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
     var showParticipants by remember { mutableStateOf(false) }
     var tunnelsOf by remember { mutableStateOf<com.termoak.ffi.SshHost?>(null) }
     var activityOf by remember { mutableStateOf<String?>(null) }
+    var monitorOpen by remember(session.id) { mutableStateOf(false) }
+    var opsOpen by remember(session.id) { mutableStateOf(false) }
     val sharable = canShare(session, loggedIn == true, live.isOwner)
     // Notices of this terminal ("You have the keyboard", an action that wasn't allowed...).
     LaunchedEffect(session.id) { session.toasts.collect { snackbar.showSnackbar(it.resolve(resources)) } }
     val host = remember(session.hostId) { session.hostId?.let { runCatching { app.core.getHost(it, session.accountId) }.getOrNull() } }
+    val opsHandle = remember(host?.accountId, session.accountId, loggedIn) {
+        val accId = host?.accountId ?: session.accountId
+        if (loggedIn == true && accId != null) runCatching { app.core.account(accId) }.getOrNull() else null
+    }
     // The private network the host goes through (own or its group's): "via Office" in the bar.
     val network = rememberTerminalNetwork(app, session.hostId, session.accountId)
     // Teams security: the host's team may forbid the AI (its actions are hidden here).
@@ -569,6 +577,12 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
         if (host != null && !host.isTelnet && (session as? LocalTerminal)?.telnet != true && live.isOwner) {
             DropdownMenuItem({ Text(stringResource(R.string.section_tunnels)) }, { dismiss(); tunnelsOf = host },
                 leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) })
+            if (opsHandle != null) {
+                DropdownMenuItem({ Text(stringResource(R.string.ops_monitor)) }, { dismiss(); monitorOpen = !monitorOpen },
+                    leadingIcon = { Icon(Icons.Outlined.NetworkCheck, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.ops_short)) }, { dismiss(); opsOpen = true },
+                    leadingIcon = { Icon(Icons.Outlined.Dns, null) })
+            }
         }
         // Your session on the server: who typed when.
         val activityId = (session as? ServerTerminal)?.takeIf { live.isOwner && loggedIn == true }?.sessionId
@@ -749,6 +763,10 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
 
             // ----- Broadcast banner (orange, like the desktop's) -----
             if (broadcasting) BroadcastBanner(broadcastTargets.size + 1) { app.sessions.setBroadcast(false) }
+            // ----- Live agentless SSH metrics strip -----
+            if (monitorOpen && host != null && opsHandle != null) {
+                LiveMonitorStrip(opsHandle, host.id, onClose = { monitorOpen = false })
+            }
         },
         terminal = {
             if (splitShown) {
@@ -839,6 +857,15 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
     tunnelsOf?.let { h -> HostTunnelsSheet(app, h) { tunnelsOf = null } }
     certificatesOf?.let { h -> ConnectionCertificatesDialog(app, h) { certificatesOf = null } }
     activityOf?.let { id -> ActivitySheet(app, id, title ?: session.label, onDismiss = { activityOf = null }, accountId = session.accountId) }
+    if (opsOpen && host != null && opsHandle != null) {
+        HostOpsSheet(
+            handle = opsHandle,
+            hostId = host.id,
+            title = title ?: session.label,
+            onExecCommand = { cmd -> session.run(cmd.trimEnd('\r', '\n')) },
+            onDismiss = { opsOpen = false },
+        )
+    }
     if (showParticipants) {
         ParticipantsSheet(
             session, live,

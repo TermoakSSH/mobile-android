@@ -195,6 +195,7 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
     var groupActions by remember { mutableStateOf<HostGroup?>(null) }
     var deleting by remember { mutableStateOf<SshHost?>(null) }
     var tunnelsOf by remember { mutableStateOf<SshHost?>(null) }
+    var showCloudSync by remember { mutableStateOf(false) }
     var deletingGroup by remember { mutableStateOf<HostGroup?>(null) }
     var creating by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<HostGroup?>(null) }
@@ -557,6 +558,9 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
 
     val actions: @Composable RowScope.() -> Unit = {
         if (loggedIn == true) {
+            IconButton(onClick = { showCloudSync = true }) {
+                Icon(Icons.Outlined.CloudQueue, stringResource(R.string.cloud_title))
+            }
             IconButton(onClick = { app.accounts.sync() }, enabled = !syncing) {
                 if (syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Outlined.Sync, stringResource(R.string.common_sync))
@@ -900,6 +904,19 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
         }
     }
     tunnelsOf?.let { host -> HostTunnelsSheet(app, host) { tunnelsOf = null } }
+    if (showCloudSync) {
+        val accId = app.accounts.current.value?.id ?: accountList.firstOrNull()?.id
+        val cloudHandle = remember(accId) { accId?.let { runCatching { app.core.account(it) }.getOrNull() } }
+        if (cloudHandle != null) {
+            CloudSyncSheet(
+                handle = cloudHandle,
+                onSynced = { reload(); app.accounts.sync() },
+                onDismiss = { showCloudSync = false },
+            )
+        } else {
+            showCloudSync = false
+        }
+    }
     networkTest?.let { host -> HostNetworkTest(app, host) { networkTest = null } }
     deleting?.let { host ->
         ConfirmDialog(

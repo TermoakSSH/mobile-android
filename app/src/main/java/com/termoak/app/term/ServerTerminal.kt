@@ -58,6 +58,10 @@ class ServerTerminal(
     @Volatile private var remoteRows = 0
     /** The server said hello (before it, what you can do is not known yet). */
     @Volatile private var helloSeen = false
+    /** Silent auto-reconnect attempts on transient network drops (Wi-Fi ↔ 4G/5G). */
+    @Volatile private var autoRetries = 0
+    @Volatile private var userClosed = false
+    private var retryJob: kotlinx.coroutines.Job? = null
 
     init {
         if (!owner) _live.value = LiveShare(isOwner = false, access = SessionAccess.VIEW, canWrite = false)
@@ -171,6 +175,8 @@ class ServerTerminal(
 
     /** Detaches: the session stays on the server (guests leave it). */
     override fun release() {
+        retryJob?.cancel()
+        retryJob = null
         handle?.let {
             runCatching { it.detach() }
             it.close()
@@ -178,7 +184,18 @@ class ServerTerminal(
         handle = null
     }
 
+    override fun close() {
+        userClosed = true
+        retryJob?.cancel()
+        retryJob = null
+        super.close()
+    }
+
     override fun reconnect() {
+        userClosed = false
+        autoRetries = 0
+        retryJob?.cancel()
+        retryJob = null
         helloSeen = false
         closeReason = null
         _live.update { it.copy(ended = null, waiting = null) }
@@ -187,6 +204,9 @@ class ServerTerminal(
 
     /** Ends the session on the server (for everyone). */
     fun terminate() {
+        userClosed = true
+        retryJob?.cancel()
+        retryJob = null
         handle?.let { runCatching { it.closeSession() } }
             ?: sessionId?.let { id ->
                 scope.launch {
@@ -271,6 +291,8 @@ class ServerTerminal(
         when (event) {
             is ServerTerminalEvent.Hello -> {
                 helloSeen = true
+                autoRetries = 0
+                retryJob?.cancel()
                 val s = event.session
                 _title.value = s.title.ifBlank { null }
                 remoteCols = s.cols.toInt()
@@ -383,7 +405,31 @@ class ServerTerminal(
                 }
             }
             is ServerTerminalEvent.Closed -> if (_state.value !is TermState.Closed) {
-                _state.value = TermState.Closed(uiText(R.string.term_server_session_closed))
+                // Transient network drop (Wi-Fi ↔ cellular): transparently re-attach
+                // to the persistent server session with backoff before showing Closed.
+                val canAutoRetry = !userClosed && sessionId != null && _live.value.ended == null &&
+                    closeReason == null && autoRetries < 6
+                if (canAutoRetry) {
+                    val attempt = ++autoRetries
+                    val delayMs = when (attempt) {
+                        1 -> 800L
+                        2 -> 1500L
+                        3 -> 3000L
+                        4 -> 5000L
+                        5 -> 8000L
+                        else -> 12000L
+                    }
+                    handle?.let { runCatching { it.detach() } }
+                    handle = null
+                    _state.value = TermState.Connecting(uiText(R.string.term_connecting_server))
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
+                        kotlinx.coroutines.delay(delayMs)
+                        if (!userClosed && _live.value.ended == null) start()
+                    }
+                } else {
+                    _state.value = TermState.Closed(uiText(R.string.term_server_session_closed))
+                }
             }
             else -> Unit
         }
