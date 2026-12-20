@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ButtonDefaults
@@ -198,6 +199,9 @@ fun CopilotPanel(
                 model = chat.providerModel,
                 effort = chat.effort,
                 onChange = { k, m, e -> chat.selectProvider(k, m, e) },
+                onRetry = if (chat.taskId != null && !chat.active && chat.sending == null) {
+                    { chat.retry() }
+                } else null,
             )
             CopilotInput(chat) { text -> app.copilot.send(session, hostLabel, text) }
         }
@@ -483,6 +487,7 @@ internal fun AiQuickModelBar(
     model: String?,
     effort: String?,
     onChange: (providerKey: String?, model: String?, effort: String?) -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) {
     val available = remember(providers) {
         providers?.providers?.filter { !it.hidden && it.available }.orEmpty()
@@ -600,6 +605,17 @@ internal fun AiQuickModelBar(
                         leadingIcon = { if (effort == value) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
                     )
                 }
+            }
+        }
+        if (onRetry != null) {
+            TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Icon(
+                    Icons.Outlined.Refresh,
+                    stringResource(R.string.ai_keys_retry),
+                    Modifier.size(15.dp),
+                )
+                Spacer(Modifier.size(4.dp))
+                Text(stringResource(R.string.ai_keys_retry), style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
     }

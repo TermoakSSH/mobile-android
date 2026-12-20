@@ -49,6 +49,9 @@ class AccountAiKeysTest {
         val msgReset = JSONObject(AccountAiKeys.messageBody("hi", null, null))
         assertEquals("", msgReset.getString("provider"))
         assertEquals("", msgReset.getString("effort"))
+        val retry = JSONObject(AccountAiKeys.retryBody("deepseek::deepseek-reasoner", "high"))
+        assertEquals("deepseek::deepseek-reasoner", retry.getString("provider"))
+        assertEquals("high", retry.getString("effort"))
     }
 
     @Test

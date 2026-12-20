@@ -688,6 +688,24 @@ fun AiTaskScreen(app: TermoakApp, nav: NavHostController, taskId: String, accoun
                     effort = e
                     providerDirty = true
                 },
+                onRetry = if (task != null && !task!!.active) {
+                    {
+                        scope.launch {
+                            try {
+                                val h = api ?: throw TermoakException.NotLoggedIn("")
+                                task = AccountAiKeys.retryTask(
+                                    h,
+                                    taskId,
+                                    AiTaskForm.provider(providerKey, providerModel),
+                                    effort,
+                                )
+                                providerDirty = false
+                            } catch (e: TermoakException) {
+                                snackbar.showAiError(e, R.string.error_send_failed, resources) { nav.navigate(Routes.AI_KEYS) }
+                            }
+                        }
+                    }
+                } else null,
             )
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(

@@ -97,6 +97,25 @@ class AccountAiKeys(private val handle: AccountHandle) {
             return handle.getAiTask(taskId)
         }
 
+        fun retryBody(provider: String?, effort: String?): String = JSONObject().apply {
+            put("provider", provider.orEmpty())
+            put("effort", effort.orEmpty())
+        }.toString()
+
+        /**
+         * Rewinds the last assistant turn of a finished task and retries it
+         * with the chosen provider/model and effort (server 0.8+).
+         */
+        suspend fun retryTask(
+            handle: AccountHandle,
+            taskId: String,
+            provider: String?,
+            effort: String?,
+        ): AiTask {
+            handle.apiPost("/api/v1/ai/tasks/$taskId/retry", retryBody(provider, effort))
+            return handle.getAiTask(taskId)
+        }
+
         fun parseKeys(json: String): List<AiKeyInfo> = parseSavedKeys(json).map { it.info }
 
         fun parseSavedKeys(json: String): List<SavedAiKey> {

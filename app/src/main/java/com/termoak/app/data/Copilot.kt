@@ -373,6 +373,31 @@ class CopilotChat internal constructor(
         }
     }
 
+    /** Rewinds the last assistant turn and retries with the chosen provider/model/effort. */
+    fun retry() {
+        val id = taskId ?: return
+        if (active || sending != null) return
+        val gen = generation
+        val spec = AiTaskForm.provider(providerKey, providerModel)
+        val eff = effort
+        sending = ""
+        error = null
+        scope.launch {
+            try {
+                val updated = AccountAiKeys.retryTask(api(), id, spec, eff)
+                if (gen != generation) return@launch
+                providerDirty = false
+                apply(updated)
+            } catch (e: TermoakException) {
+                if (gen == generation) {
+                    error = aiSetupError(e)?.let { UiText.Res(it) } ?: e.toUiText(R.string.error_send_failed)
+                }
+            } finally {
+                if (gen == generation) sending = null
+            }
+        }
+    }
+
     fun decide(approvalId: String, decision: ApprovalDecision) {
         val id = taskId ?: return
         approvals = approvals.filterNot { it.id == approvalId }
