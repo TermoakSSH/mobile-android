@@ -458,7 +458,12 @@
     <string name="ai_keys_model_default">Modelo por defecto</string>
     <string name="ai_keys_model_default_named">%1$s (por defecto)</string>
     <string name="ai_keys_key_label">Clave de API</string>
+    <string name="ai_keys_key_optional">Clave de API (opcional)</string>
     <string name="ai_keys_key_replace">Nueva clave de API</string>
+    <string name="ai_keys_base_url_label">URL del endpoint</string>
+    <string name="ai_keys_base_url_hint">URL base compatible con OpenAI (acabada en /v1).</string>
+    <string name="ai_keys_discover_models">Detectar modelos</string>
+    <string name="ai_keys_models_found">%1$d modelos detectados</string>
     <string name="ai_keys_model_label">Modelo</string>
     <string name="ai_keys_model_hint">Elige uno o escribe su nombre. Vacío: el del proveedor</string>
     <string name="ai_keys_test">Probar</string>

@@ -69,6 +69,7 @@ import com.termoak.app.UiText
 import com.termoak.app.aiSetupError
 import com.termoak.app.asString
 import com.termoak.app.data.AccountAiKeys
+import com.termoak.app.data.SavedAiKey
 import com.termoak.app.toUiText
 import com.termoak.ffi.AccountStatus
 import com.termoak.ffi.AiAccessInfo
@@ -118,7 +119,7 @@ fun AiKeysScreen(app: TermoakApp, nav: NavHostController) {
     var accountId by remember { mutableStateOf(app.accounts.aiAccount()?.id) }
     val api = remember(accountId) { accountId?.let { app.accounts.handle(it) }?.let { AccountAiKeys(it) } }
     var access by remember { mutableStateOf<AiAccessInfo?>(null) }
-    var keys by remember { mutableStateOf<List<AiKeyInfo>>(emptyList()) }
+    var keys by remember { mutableStateOf<List<SavedAiKey>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
     suspend fun load() {
@@ -130,7 +131,7 @@ fun AiKeysScreen(app: TermoakApp, nav: NavHostController) {
         loading = true
         try {
             access = handle.aiAccess()
-            keys = AccountAiKeys(handle).list()
+            keys = AccountAiKeys(handle).listSaved()
         } catch (e: TermoakException) {
             snackbar.showSnackbar(e.message?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.ai_keys_load_failed))
         } finally {
@@ -188,7 +189,7 @@ fun AiKeysScreen(app: TermoakApp, nav: NavHostController) {
             SectionLabel(stringResource(R.string.ai_keys_providers))
             info.providers.forEach { p ->
                 if (api != null) {
-                    key(accountId, p.provider) { ProviderKeyCard(api, p, keys.firstOrNull { it.provider == p.provider }) { load() } }
+                    key(accountId, p.provider) { ProviderKeyCard(api, p, keys.firstOrNull { it.info.provider == p.provider }) { load() } }
                 }
             }
             Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -250,19 +251,23 @@ private fun AccessCard(info: AiAccessInfo) {
 /** Result of the last action on a card: what to show and whether it went well. */
 private data class Feedback(val text: UiText, val ok: Boolean)
 
-/** One provider: its saved key (if any), a field for a new one, the model and Test · Save · Delete. */
+/** One provider: its saved key (if any), optional custom endpoint URL, model and Test · Detect · Save · Delete. */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ProviderKeyCard(api: AccountAiKeys, provider: AiKeyProvider, saved: AiKeyInfo?, onChanged: suspend () -> Unit) {
+private fun ProviderKeyCard(api: AccountAiKeys, provider: AiKeyProvider, savedEntry: SavedAiKey?, onChanged: suspend () -> Unit) {
+    val saved = savedEntry?.info
+    val isCustom = provider.provider == AccountAiKeys.CUSTOM_PROVIDER
     val scope = rememberCoroutineScope()
     var key by remember(provider.provider) { mutableStateOf("") }
+    var baseUrl by remember(provider.provider, saved?.updatedAt) { mutableStateOf(savedEntry?.baseUrl.orEmpty()) }
     var model by remember(provider.provider, saved?.updatedAt) { mutableStateOf(saved?.model.orEmpty()) }
+    var discoveredModels by remember(provider.provider) { mutableStateOf<List<String>>(emptyList()) }
     var modelsOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var feedback by remember(provider.provider) { mutableStateOf<Feedback?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val models = remember(provider) { (listOfNotNull(provider.defaultModel) + provider.models).distinct() }
+    val models = remember(provider, discoveredModels) { (listOfNotNull(provider.defaultModel) + provider.models + discoveredModels).distinct() }
     val defaultLabel = provider.defaultModel?.let { stringResource(R.string.ai_keys_model_default_named, it) }
         ?: stringResource(R.string.ai_keys_model_default)
 
@@ -290,14 +295,43 @@ private fun ProviderKeyCard(api: AccountAiKeys, provider: AiKeyProvider, saved: 
                 }
             }
             if (saved != null) {
+                val summary = if (saved.hint.isNotEmpty()) {
+                    stringResource(R.string.ai_keys_saved_line, saved.hint, saved.model ?: defaultLabel)
+                } else {
+                    listOfNotNull(savedEntry.baseUrl, saved.model ?: defaultLabel).joinToString(" · ")
+                }
                 Text(
-                    stringResource(R.string.ai_keys_saved_line, saved.hint, saved.model ?: defaultLabel),
+                    summary,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isCustom) {
+                OutlinedTextField(
+                    baseUrl, { baseUrl = it; feedback = null }, Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.ai_keys_base_url_label)) },
+                    placeholder = { Text("https://api.example.com/v1") },
+                    supportingText = { Text(stringResource(R.string.ai_keys_base_url_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                    ),
                 )
             }
             OutlinedTextField(
                 key, { key = it; feedback = null }, Modifier.fillMaxWidth(),
-                label = { Text(stringResource(if (saved != null) R.string.ai_keys_key_replace else R.string.ai_keys_key_label)) },
+                label = {
+                    Text(
+                        stringResource(
+                            when {
+                                isCustom -> R.string.ai_keys_key_optional
+                                saved != null -> R.string.ai_keys_key_replace
+                                else -> R.string.ai_keys_key_label
+                            },
+                        ),
+                    )
+                },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
@@ -332,13 +366,14 @@ private fun ProviderKeyCard(api: AccountAiKeys, provider: AiKeyProvider, saved: 
                     }
                 }
             }
+            val effectiveUrl = baseUrl.trim().ifEmpty { savedEntry?.baseUrl.orEmpty() }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(
                     onClick = {
                         testing = true
                         act {
                             try {
-                                val r = api.test(provider.provider, key.trim().ifEmpty { null })
+                                val r = api.test(provider.provider, key.trim().ifEmpty { null }, baseUrl.trim().ifEmpty { null })
                                 val reason = r.error?.takeIf { it.isNotBlank() } ?: r.status?.let { "HTTP $it" }
                                 when {
                                     r.ok -> Feedback(UiText.Res(R.string.ai_keys_test_ok), true)
@@ -350,14 +385,35 @@ private fun ProviderKeyCard(api: AccountAiKeys, provider: AiKeyProvider, saved: 
                             }
                         }
                     },
-                    enabled = !busy && (key.isNotBlank() || saved != null),
+                    enabled = !busy && if (isCustom) effectiveUrl.isNotBlank() else (key.isNotBlank() || saved != null),
                 ) { Text(stringResource(if (testing) R.string.ai_keys_testing else R.string.ai_keys_test)) }
+                if (isCustom) {
+                    OutlinedButton(
+                        onClick = {
+                            act {
+                                try {
+                                    val found = api.discoverModels(provider.provider, key.trim().ifEmpty { null }, baseUrl.trim().ifEmpty { null })
+                                    discoveredModels = found
+                                    if (found.isNotEmpty() && model.isBlank()) model = found.first()
+                                    Feedback(UiText.Res(R.string.ai_keys_models_found, listOf(found.size)), true)
+                                } catch (e: TermoakException) {
+                                    Feedback(e.toUiText(R.string.ai_keys_test_failed), false)
+                                }
+                            }
+                        },
+                        enabled = !busy && effectiveUrl.isNotBlank(),
+                    ) { Text(stringResource(R.string.ai_keys_discover_models)) }
+                }
                 Button(
                     onClick = {
                         act {
                             try {
-                                // Empty field with a saved key: only the model changes.
-                                api.set(provider.provider, key.trim().ifEmpty { null }, model.trim().ifEmpty { null })
+                                val sendKey = when {
+                                    key.isNotBlank() -> key.trim()
+                                    isCustom && saved == null -> ""
+                                    else -> null
+                                }
+                                api.set(provider.provider, sendKey, model.trim().ifEmpty { null }, baseUrl.trim().ifEmpty { null })
                                 key = ""
                                 onChanged()
                                 Feedback(UiText.Res(R.string.ai_keys_saved_ok), true)
@@ -366,7 +422,11 @@ private fun ProviderKeyCard(api: AccountAiKeys, provider: AiKeyProvider, saved: 
                             }
                         }
                     },
-                    enabled = !busy && (key.isNotBlank() || (saved != null && model.trim() != saved.model.orEmpty())),
+                    enabled = !busy && if (isCustom) {
+                        effectiveUrl.isNotBlank() && (saved == null || key.isNotBlank() || baseUrl.trim() != savedEntry?.baseUrl.orEmpty() || model.trim() != saved.model.orEmpty())
+                    } else {
+                        key.isNotBlank() || (saved != null && model.trim() != saved.model.orEmpty())
+                    },
                 ) { Text(stringResource(R.string.common_save)) }
                 if (saved != null) {
                     TextButton(onClick = { confirmDelete = true }, enabled = !busy) {

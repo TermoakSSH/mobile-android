@@ -452,7 +452,12 @@
     <string name="ai_keys_model_default">Default model</string>
     <string name="ai_keys_model_default_named">%1$s (default)</string>
     <string name="ai_keys_key_label">API key</string>
+    <string name="ai_keys_key_optional">API key (optional)</string>
     <string name="ai_keys_key_replace">New API key</string>
+    <string name="ai_keys_base_url_label">Endpoint URL</string>
+    <string name="ai_keys_base_url_hint">OpenAI-compatible base URL (ending in /v1).</string>
+    <string name="ai_keys_discover_models">Detect models</string>
+    <string name="ai_keys_models_found">%1$d models detected</string>
     <string name="ai_keys_model_label">Model</string>
     <string name="ai_keys_model_hint">Pick one or type its name. Empty: the provider\'s default</string>
     <string name="ai_keys_test">Test</string>

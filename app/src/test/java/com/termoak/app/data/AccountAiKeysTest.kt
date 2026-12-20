@@ -33,20 +33,36 @@ class AccountAiKeysTest {
         val keyAndDefault = JSONObject(AccountAiKeys.setBody(" sk-1 ", " "))
         assertEquals("sk-1", keyAndDefault.getString("key"))
         assertTrue(keyAndDefault.isNull("model"))
+        assertFalse(keyAndDefault.has("base_url"))
+        val custom = JSONObject(AccountAiKeys.setBody("", "llama3.3", " https://ollama.example/v1 "))
+        assertEquals("", custom.getString("key"))
+        assertEquals("llama3.3", custom.getString("model"))
+        assertEquals("https://ollama.example/v1", custom.getString("base_url"))
         assertTrue(JSONObject(AccountAiKeys.testBody(" ")).isNull("key"))
-        assertEquals("sk", JSONObject(AccountAiKeys.testBody("sk")).getString("key"))
+        val testCustom = JSONObject(AccountAiKeys.testBody("sk", "https://api.example/v1"))
+        assertEquals("sk", testCustom.getString("key"))
+        assertEquals("https://api.example/v1", testCustom.getString("base_url"))
+        val msg = JSONObject(AccountAiKeys.messageBody("hi", "gemini::gemini-2.5-flash", "high"))
+        assertEquals("hi", msg.getString("text"))
+        assertEquals("gemini::gemini-2.5-flash", msg.getString("provider"))
+        assertEquals("high", msg.getString("effort"))
+        val msgReset = JSONObject(AccountAiKeys.messageBody("hi", null, null))
+        assertEquals("", msgReset.getString("provider"))
+        assertEquals("", msgReset.getString("effort"))
     }
 
     @Test
     fun replies() {
-        val keys = AccountAiKeys.parseKeys(
+        val saved = AccountAiKeys.parseSavedKeys(
             """[{"provider":"claude","label":"Claude","model":null,"hint":"abcd","created_at":1,"updated_at":2},
-               {"provider":"gpt","label":"GPT","model":"gpt-5","hint":"wxyz"}]""",
+               {"provider":"custom","label":"Custom","model":"llama3","hint":"","base_url":"https://ollama.example/v1"}]""",
         )
-        assertEquals(listOf("claude", "gpt"), keys.map { it.provider })
-        assertNull(keys[0].model)
-        assertEquals("gpt-5", keys[1].model)
-        assertEquals(2L, keys[0].updatedAt)
+        assertEquals(listOf("claude", "custom"), saved.map { it.info.provider })
+        assertNull(saved[0].info.model)
+        assertNull(saved[0].baseUrl)
+        assertEquals("llama3", saved[1].info.model)
+        assertEquals("https://ollama.example/v1", saved[1].baseUrl)
+        assertEquals(2L, saved[0].info.updatedAt)
         assertEquals(1, AccountAiKeys.parseKeys("""{"keys":[{"provider":"claude"}]}""").size)
 
         val ok = AccountAiKeys.parseTest("""{"ok":true}""")

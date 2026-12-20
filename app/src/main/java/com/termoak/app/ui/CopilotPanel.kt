@@ -82,6 +82,7 @@ import com.termoak.app.data.CopilotChipLabel
 import com.termoak.app.data.Turn
 import com.termoak.app.term.LocalTerminal
 import com.termoak.app.term.TermSession
+import com.termoak.ffi.AiProviders
 import com.termoak.ffi.AiTaskStatus
 import com.termoak.ffi.ContextChipKind
 import com.termoak.ffi.contextChipHost
@@ -133,6 +134,7 @@ fun CopilotPanel(
         }
     }
     LaunchedEffect(chat, hostChip, last) { chat.updateContext(hostChip, last) }
+    LaunchedEffect(chat, loggedIn) { if (loggedIn == true) chat.loadProviders() }
 
     // Swipe right to close.
     var drag by remember { mutableFloatStateOf(0f) }
@@ -190,6 +192,13 @@ fun CopilotPanel(
                 }
             }
             ContextChips(chat)
+            AiQuickModelBar(
+                providers = chat.providers,
+                providerKey = chat.providerKey,
+                model = chat.providerModel,
+                effort = chat.effort,
+                onChange = { k, m, e -> chat.selectProvider(k, m, e) },
+            )
             CopilotInput(chat) { text -> app.copilot.send(session, hostLabel, text) }
         }
     }
@@ -458,6 +467,140 @@ private fun CopilotInput(chat: CopilotChat, onSend: (String) -> Unit) {
         )
         IconButton(onClick = { send() }, enabled = chat.draft.isNotBlank() && chat.sending == null) {
             Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.common_send), tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/**
+ * Compact AI provider · model · effort picker bar shown right above the chat
+ * input in Copilot and Task Detail so the user can switch AI on the fly.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun AiQuickModelBar(
+    providers: AiProviders?,
+    providerKey: String?,
+    model: String?,
+    effort: String?,
+    onChange: (providerKey: String?, model: String?, effort: String?) -> Unit,
+) {
+    val available = remember(providers) {
+        providers?.providers?.filter { !it.hidden && it.available }.orEmpty()
+    }
+    if (available.isEmpty()) return
+    val currentProvider = available.firstOrNull { it.key == providerKey }
+    val defaultProvider = providers?.providers?.firstOrNull { it.key == providers.defaultProvider }
+    val models = remember(currentProvider) {
+        val p = currentProvider ?: return@remember emptyList()
+        (listOfNotNull(p.defaultModel) + p.models).distinct()
+    }
+
+    var provOpen by remember { mutableStateOf(false) }
+    var modelOpen by remember { mutableStateOf(false) }
+    var effortOpen by remember { mutableStateOf(false) }
+
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        // Provider chip
+        Box {
+            TextButton(onClick = { provOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(15.dp))
+                val label = currentProvider?.label
+                    ?: defaultProvider?.label
+                    ?: stringResource(R.string.ai_provider_default)
+                Text(label, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Filled.ArrowDropDown, stringResource(R.string.ai_provider), Modifier.size(18.dp))
+            }
+            DropdownMenu(provOpen, { provOpen = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            defaultProvider?.let { stringResource(R.string.ai_provider_default_named, it.label) }
+                                ?: stringResource(R.string.ai_provider_default),
+                        )
+                    },
+                    onClick = { provOpen = false; onChange(null, null, effort) },
+                    leadingIcon = { if (providerKey == null) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+                )
+                available.forEach { p ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(p.label)
+                                p.defaultModel?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
+                        onClick = { provOpen = false; onChange(p.key, null, effort) },
+                        leadingIcon = { if (providerKey == p.key) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    )
+                }
+            }
+        }
+        // Model chip (when the chosen provider offers models)
+        if (models.size > 1) {
+            Box {
+                TextButton(onClick = { modelOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text(
+                        model ?: currentProvider?.defaultModel ?: stringResource(R.string.ai_model_default),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(Icons.Filled.ArrowDropDown, stringResource(R.string.ai_model), Modifier.size(18.dp))
+                }
+                DropdownMenu(modelOpen, { modelOpen = false }) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                currentProvider?.defaultModel?.let { stringResource(R.string.ai_model_default_named, it) }
+                                    ?: stringResource(R.string.ai_model_default),
+                            )
+                        },
+                        onClick = { modelOpen = false; onChange(providerKey, null, effort) },
+                        leadingIcon = { if (model == null) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    )
+                    models.forEach { m ->
+                        DropdownMenuItem(
+                            text = { Text(m) },
+                            onClick = { modelOpen = false; onChange(providerKey, m, effort) },
+                            leadingIcon = { if (model == m) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+                        )
+                    }
+                }
+            }
+        }
+        // Effort chip
+        val efforts = listOf<Pair<String?, String>>(
+            null to stringResource(R.string.ai_effort_default),
+            "low" to stringResource(R.string.ai_effort_low),
+            "medium" to stringResource(R.string.ai_effort_medium),
+            "high" to stringResource(R.string.ai_effort_high),
+        )
+        Box {
+            TextButton(onClick = { effortOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                val effLabel = efforts.firstOrNull { it.first == effort }?.second ?: stringResource(R.string.ai_effort_default)
+                Text(
+                    if (effort == null) stringResource(R.string.ai_effort) else effLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (effort == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+                Icon(Icons.Filled.ArrowDropDown, stringResource(R.string.ai_effort), Modifier.size(18.dp))
+            }
+            DropdownMenu(effortOpen, { effortOpen = false }) {
+                efforts.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = { effortOpen = false; onChange(providerKey, model, value) },
+                        leadingIcon = { if (effort == value) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    )
+                }
+            }
         }
     }
 }

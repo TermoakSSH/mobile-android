@@ -15,6 +15,7 @@ import com.termoak.app.term.TermSession
 import com.termoak.app.toUiText
 import com.termoak.ffi.AccountHandle
 import com.termoak.ffi.AiPermissionMode
+import com.termoak.ffi.AiProviders
 import com.termoak.ffi.AiTask
 import com.termoak.ffi.AiTaskRequest
 import com.termoak.ffi.AiTaskStatus
@@ -151,6 +152,31 @@ class CopilotChat internal constructor(
     /** Permissions: the task's or, without one, the ones it will be created with. */
     var mode by mutableStateOf(AiPermissionMode.ASK)
         private set
+    /** Providers available on the account's server (loaded lazily for the picker). */
+    var providers by mutableStateOf<AiProviders?>(null)
+        private set
+    /** Chosen provider key (`null` = server default), model (`null` = provider default) and effort. */
+    var providerKey by mutableStateOf<String?>(null)
+        private set
+    var providerModel by mutableStateOf<String?>(null)
+        private set
+    var effort by mutableStateOf<String?>(null)
+        private set
+    /** True when provider/model/effort changed since the last message sent on this task. */
+    private var providerDirty = false
+
+    fun loadProviders() {
+        scope.launch {
+            providers = runCatching { api().listAiProviders() }.getOrNull()
+        }
+    }
+
+    fun selectProvider(key: String?, model: String?, effort: String?) {
+        providerKey = key
+        providerModel = model
+        this.effort = effort
+        providerDirty = true
+    }
     /** What is being typed (kept when switching tabs). */
     var draft by mutableStateOf("")
     var status by mutableStateOf<AiTaskStatus?>(null)
@@ -294,11 +320,18 @@ class CopilotChat internal constructor(
                 val id = taskId
                 val (prompt, session) = prepare(id == null)
                 if (gen != generation) return@launch
+                val spec = AiTaskForm.provider(providerKey, providerModel)
                 val task = if (id == null) {
-                    api().createAiTask(
-                        AiTaskRequest(prompt = prompt, title = null, mode = mode, provider = null,
-                            hostIds = hostIds, sessionId = session, effort = null),
+                    val created = api().createAiTask(
+                        AiTaskRequest(prompt = prompt, title = null, mode = mode, provider = spec,
+                            hostIds = hostIds, sessionId = session, effort = effort),
                     )
+                    providerDirty = false
+                    created
+                } else if (providerDirty) {
+                    val updated = AccountAiKeys.sendMessageWithOptions(api(), id, prompt, spec, effort)
+                    providerDirty = false
+                    updated
                 } else {
                     api().sendAiMessage(id, prompt)
                 }
