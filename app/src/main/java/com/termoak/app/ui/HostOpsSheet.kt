@@ -172,19 +172,23 @@ internal fun HostOpsSheet(
     hostId: String,
     title: String,
     onExecCommand: (String) -> Unit,
+    onOpenTunnels: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val api = remember(handle) { HostOpsApi(handle) }
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) } // 0=Docker, 1=systemd, 2=Tail
+    var tab by remember { mutableIntStateOf(0) } // 0=Ports, 1=Docker, 2=systemd, 3=Firewall, 4=Cron, 5=Tail
     var snapshot by remember { mutableStateOf<HostOpsSnapshot?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var logText by remember { mutableStateOf<String?>(null) }
     var logFilter by remember { mutableStateOf("") }
+    var portQuery by remember { mutableStateOf("") }
+    var portLocalOnly by remember { mutableStateOf(false) }
     var sdQuery by remember { mutableStateOf("") }
     var sdFailedOnly by remember { mutableStateOf(false) }
     var sdSudo by remember { mutableStateOf(false) }
+    var cronQuery by remember { mutableStateOf("") }
     var tailPath by remember { mutableStateOf("/var/log/syslog") }
     var tailFollow by remember { mutableStateOf(false) }
 
@@ -202,7 +206,7 @@ internal fun HostOpsSheet(
     LaunchedEffect(hostId) { reload() }
 
     LaunchedEffect(tab, tailFollow, tailPath) {
-        if (tab == 2 && tailFollow && tailPath.isNotBlank()) {
+        if (tab == 5 && tailFollow && tailPath.isNotBlank()) {
             while (true) {
                 runCatching { api.tailFile(hostId, tailPath.trim(), 200) }
                     .onSuccess { logText = it }
@@ -218,15 +222,62 @@ internal fun HostOpsSheet(
                 Text("${stringResource(R.string.ops_short)} · $title", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 IconButton(onClick = { reload() }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.ops_refresh)) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0; logText = null }, label = { Text("Docker") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1; logText = null }, label = { Text("systemd") })
-                FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text(stringResource(R.string.ops_tab_tail)) })
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = tab == 0, onClick = { tab = 0; logText = null }, label = { Text(stringResource(R.string.ops_tab_ports)) })
+                FilterChip(selected = tab == 1, onClick = { tab = 1; logText = null }, label = { Text("Docker") })
+                FilterChip(selected = tab == 2, onClick = { tab = 2; logText = null }, label = { Text("systemd") })
+                FilterChip(selected = tab == 3, onClick = { tab = 3; logText = null }, label = { Text(stringResource(R.string.ops_tab_firewall)) })
+                FilterChip(selected = tab == 4, onClick = { tab = 4; logText = null }, label = { Text(stringResource(R.string.ops_tab_cron)) })
+                FilterChip(selected = tab == 5, onClick = { tab = 5 }, label = { Text(stringResource(R.string.ops_tab_tail)) })
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             when (tab) {
                 0 -> {
+                    val s = snapshot
+                    if (loading && s == null) CircularProgressIndicator()
+                    else if (s == null || !s.portsAvailable) Text(stringResource(R.string.ops_ports_unavailable), style = MaterialTheme.typography.bodySmall)
+                    else if (s.ports.isEmpty()) Text(stringResource(R.string.ops_ports_empty), style = MaterialTheme.typography.bodySmall)
+                    else {
+                        OutlinedTextField(portQuery, { portQuery = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.ops_ports_search)) })
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Checkbox(portLocalOnly, { portLocalOnly = it })
+                            Text(stringResource(R.string.ops_ports_local_only), style = MaterialTheme.typography.bodySmall)
+                        }
+                        val filtered = s.ports.filter { p ->
+                            (!portLocalOnly || p.localOnly) &&
+                                (portQuery.isBlank() ||
+                                    p.port.toString().contains(portQuery, true) ||
+                                    p.process.contains(portQuery, true) ||
+                                    p.address.contains(portQuery, true) ||
+                                    p.proto.contains(portQuery, true))
+                        }
+                        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(filtered) { p ->
+                                val isTcp = p.proto.startsWith("tcp", ignoreCase = true)
+                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
+                                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(":${p.port} · ${p.proto} · ${if (p.localOnly) stringResource(R.string.ops_ports_local_badge) else stringResource(R.string.ops_ports_exposed_badge)}", style = MaterialTheme.typography.titleSmall)
+                                            val proc = listOfNotNull(
+                                                "${p.address}:${p.port}",
+                                                p.process.takeIf { it.isNotBlank() },
+                                                p.pid?.let { "PID $it" },
+                                            ).joinToString(" · ")
+                                            Text(proc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (isTcp && onOpenTunnels != null) {
+                                            OutlinedButton(onClick = { onDismiss(); onOpenTunnels() }) {
+                                                Text(stringResource(R.string.ops_ports_tunnel))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                1 -> {
                     val s = snapshot
                     if (loading && s == null) CircularProgressIndicator()
                     else if (s == null || !s.dockerAvailable) Text(stringResource(R.string.ops_docker_unavailable), style = MaterialTheme.typography.bodySmall)
@@ -267,7 +318,7 @@ internal fun HostOpsSheet(
                         }
                     }
                 }
-                1 -> {
+                2 -> {
                     val s = snapshot
                     if (loading && s == null) CircularProgressIndicator()
                     else if (s == null || !s.systemdAvailable) Text(stringResource(R.string.ops_systemd_unavailable), style = MaterialTheme.typography.bodySmall)
@@ -306,6 +357,50 @@ internal fun HostOpsSheet(
                                                 }
                                             }) { Text(stringResource(R.string.ops_logs_short)) }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                3 -> {
+                    val s = snapshot
+                    if (loading && s == null) CircularProgressIndicator()
+                    else if (s == null || !s.firewallAvailable) Text(stringResource(R.string.ops_firewall_unavailable), style = MaterialTheme.typography.bodySmall)
+                    else {
+                        Text("${s.firewallBackend ?: "firewall"} · ${s.firewallStatus.ifBlank { if (s.firewallActive) "active" else "inactive" }}", style = MaterialTheme.typography.titleSmall)
+                        if (s.firewallRules.isEmpty()) Text(stringResource(R.string.ops_firewall_empty), style = MaterialTheme.typography.bodySmall)
+                        else LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(s.firewallRules) { r ->
+                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${r.target} · ${r.action}", style = MaterialTheme.typography.titleSmall)
+                                        if (r.source.isNotBlank()) Text(r.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                4 -> {
+                    val s = snapshot
+                    if (loading && s == null) CircularProgressIndicator()
+                    else if (s == null || s.cronJobs.isEmpty()) Text(stringResource(R.string.ops_cron_empty), style = MaterialTheme.typography.bodySmall)
+                    else {
+                        OutlinedTextField(cronQuery, { cronQuery = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.ops_cron_search)) })
+                        val filtered = s.cronJobs.filter { j ->
+                            cronQuery.isBlank() ||
+                                j.command.contains(cronQuery, true) ||
+                                j.schedule.contains(cronQuery, true) ||
+                                j.human.contains(cronQuery, true) ||
+                                j.source.contains(cronQuery, true)
+                        }
+                        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(filtered) { j ->
+                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${j.human} · ${j.source}", style = MaterialTheme.typography.titleSmall)
+                                        Text("${j.schedule}  ${j.command}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }

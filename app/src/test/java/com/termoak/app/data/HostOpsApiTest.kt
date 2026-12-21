@@ -23,11 +23,17 @@ class HostOpsApiTest {
         assertEquals("nginx", m.topProcesses[0].command)
 
         val ops = HostOpsApi.parseOps(
-            """{"docker":{"available":true,"runtime":"docker","containers":[{"id":"c1","name":"api","image":"api:1","state":"running","status":"Up","ports":""}]},"systemd":{"available":true,"units":[{"name":"nginx.service","active_state":"active","sub_state":"running","description":"Web"}]}}""",
+            """{"docker":{"available":true,"runtime":"docker","containers":[{"id":"c1","name":"api","image":"api:1","state":"running","status":"Up","ports":""}]},"systemd":{"available":true,"units":[{"name":"nginx.service","active_state":"active","sub_state":"running","description":"Web"}]},"ports":{"available":true,"tool":"ss","ports":[{"proto":"tcp","address":"127.0.0.1","port":5432,"process":"postgres","pid":912,"local_only":true}]},"firewall":{"available":true,"backend":"ufw","active":true,"status_text":"active","rules":[{"target":"22/tcp","action":"ALLOW","source":"Anywhere"}]},"cron":{"available":true,"jobs":[{"source":"crontab","schedule":"30 3 * * *","human":"Daily at 03:30","command":"/usr/local/bin/backup.sh"}]}}""",
         )
         assertTrue(ops.dockerAvailable)
         assertEquals("api", ops.containers[0].name)
         assertEquals("nginx.service", ops.units[0].name)
+        assertTrue(ops.portsAvailable)
+        assertEquals(5432, ops.ports[0].port)
+        assertTrue(ops.ports[0].localOnly)
+        assertTrue(ops.firewallActive)
+        assertEquals("22/tcp", ops.firewallRules[0].target)
+        assertEquals("Daily at 03:30", ops.cronJobs[0].human)
 
         val cloud = HostOpsApi.parseCloudList(
             """{"integrations":[{"id":"i1","vault_id":"v1","provider":"hetzner","name":"Prod","hint":"9999","last_count":5}]}""",

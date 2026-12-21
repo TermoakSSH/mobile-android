@@ -863,6 +863,7 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
             hostId = host.id,
             title = title ?: session.label,
             onExecCommand = { cmd -> session.run(cmd.trimEnd('\r', '\n')) },
+            onOpenTunnels = { tunnelsOf = host },
             onDismiss = { opsOpen = false },
         )
     }
