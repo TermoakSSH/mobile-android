@@ -1,24 +1,14 @@
 package com.termoak.app.data
 
 import com.termoak.ffi.AccountHandle
+import com.termoak.ffi.HttpMethod
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-data class DiskMetric(
-    val mount: String,
-    val totalBytes: Long,
-    val usedBytes: Long,
-    val usedPercent: Float,
-)
+data class DiskMetric(val mount: String, val totalBytes: Long, val usedBytes: Long, val usedPercent: Float)
 
-data class ProcessMetric(
-    val pid: Int,
-    val user: String,
-    val cpuPercent: Float,
-    val memPercent: Float,
-    val command: String,
-)
+data class ProcessMetric(val pid: Int, val user: String, val cpuPercent: Float, val memPercent: Float, val command: String)
 
 data class HostMetrics(
     val collectedAtMs: Long,
@@ -35,7 +25,7 @@ data class HostMetrics(
     val topProcesses: List<ProcessMetric>,
 )
 
-data class DockerContainerInfo(
+data class DockerContainer(
     val id: String,
     val name: String,
     val image: String,
@@ -44,14 +34,21 @@ data class DockerContainerInfo(
     val ports: String,
 )
 
-data class SystemdUnitInfo(
-    val name: String,
-    val activeState: String,
-    val subState: String,
-    val description: String,
+data class DockerSummary(
+    val available: Boolean = false,
+    /** `docker` or `podman`. */
+    val runtime: String? = null,
+    /** Read with `sudo -n`: the user is not in the docker group. */
+    val sudo: Boolean = false,
+    val error: String? = null,
+    val containers: List<DockerContainer> = emptyList(),
 )
 
-data class ListeningPortInfo(
+data class SystemdUnit(val name: String, val activeState: String, val subState: String, val description: String)
+
+data class SystemdSummary(val available: Boolean = false, val error: String? = null, val units: List<SystemdUnit> = emptyList())
+
+data class ListeningPort(
     val proto: String,
     val address: String,
     val port: Int,
@@ -60,268 +57,204 @@ data class ListeningPortInfo(
     val localOnly: Boolean,
 )
 
-data class FirewallRuleInfo(
-    val target: String,
-    val action: String,
-    val source: String,
+data class PortsSummary(val available: Boolean = false, val error: String? = null, val ports: List<ListeningPort> = emptyList())
+
+data class FirewallRule(val target: String, val action: String, val source: String)
+
+data class FirewallSummary(
+    val available: Boolean = false,
+    val backend: String? = null,
+    val active: Boolean = false,
+    /** There is a firewall, but only root can read its rules. */
+    val needsRoot: Boolean = false,
+    val error: String? = null,
+    val rules: List<FirewallRule> = emptyList(),
 )
 
-data class CronJobInfo(
+data class CronJob(
     val source: String,
     val schedule: String,
     val human: String,
     val command: String,
+    val nextRun: String?,
+    val lastRun: String?,
 )
+
+data class CronSummary(val available: Boolean = false, val error: String? = null, val jobs: List<CronJob> = emptyList())
 
 data class HostOpsSnapshot(
-    val dockerAvailable: Boolean,
-    val dockerRuntime: String,
-    val containers: List<DockerContainerInfo>,
-    val systemdAvailable: Boolean,
-    val units: List<SystemdUnitInfo>,
-    val portsAvailable: Boolean = false,
-    val portsTool: String? = null,
-    val ports: List<ListeningPortInfo> = emptyList(),
-    val firewallAvailable: Boolean = false,
-    val firewallBackend: String? = null,
-    val firewallActive: Boolean = false,
-    val firewallStatus: String = "",
-    val firewallRules: List<FirewallRuleInfo> = emptyList(),
-    val cronJobs: List<CronJobInfo> = emptyList(),
+    val docker: DockerSummary = DockerSummary(),
+    val systemd: SystemdSummary = SystemdSummary(),
+    val ports: PortsSummary = PortsSummary(),
+    val firewall: FirewallSummary = FirewallSummary(),
+    val cron: CronSummary = CronSummary(),
 )
 
-data class CloudIntegrationInfo(
-    val id: String,
-    val vaultId: String,
-    val provider: String,
-    val name: String,
-    val endpoint: String?,
-    val hint: String,
-    val lastSyncAt: Long?,
-    val lastCount: Long,
-    val lastError: String?,
+data class OpsActionResult(
+    val ok: Boolean,
+    /** The server stopped waiting: the action may still finish on the host. */
+    val timedOut: Boolean = false,
+    val exitCode: Int = 0,
+    val stdout: String = "",
+    val stderr: String = "",
 )
 
-data class CloudSyncResult(
-    val discovered: Int,
-    val created: Int,
-    val updated: Int,
+/** A piece of a log. */
+data class OpsLog(
+    val lines: String,
+    /** Files: byte to continue from. */
+    val nextOffset: Long? = null,
+    /** The file started again (rotated or emptied): [lines] is all there is. */
+    val reset: Boolean = false,
+    val error: String? = null,
 )
 
 /**
- * Agentless host monitoring, Docker/systemd/tail operations, and Cloud/Proxmox
- * sync over the server's REST API (server 0.8+; no UniFFI changes needed).
+ * Monitor and operations of a host over the server's REST API (0.8: check
+ * [E2eeBook.ops] first). [request] is the handle's `apiRequest` (tests give
+ * a stand-in).
  */
-class HostOpsApi(private val handle: AccountHandle) {
-    suspend fun metrics(hostId: String): HostMetrics =
-        parseMetrics(handle.apiGet("/api/v1/hosts/$hostId/metrics"))
+class HostOpsApi(private val hostId: String, private val request: suspend (HttpMethod, String, String?) -> String) {
+    constructor(handle: AccountHandle, hostId: String) : this(hostId, { method, path, body -> handle.apiRequest(method, path, body) })
 
-    suspend fun ops(hostId: String): HostOpsSnapshot =
-        parseOps(handle.apiGet("/api/v1/hosts/$hostId/ops"))
+    private val base = "/api/v1/hosts/$hostId"
 
-    suspend fun dockerAction(hostId: String, containerId: String, action: String): Boolean {
-        val o = JSONObject(handle.apiPost("/api/v1/hosts/$hostId/ops/docker/$containerId/$action", "{}"))
-        return o.optBoolean("ok", false)
-    }
+    suspend fun metrics(): HostMetrics = parseMetrics(get("metrics"))
 
-    suspend fun dockerLogs(hostId: String, containerId: String, tail: Int = 200): String {
-        val o = JSONObject(handle.apiGet("/api/v1/hosts/$hostId/ops/docker/$containerId/logs?tail=$tail"))
-        return o.optString("lines")
-    }
+    suspend fun ops(): HostOpsSnapshot = parseOps(get("ops"))
 
-    suspend fun systemdAction(hostId: String, unit: String, action: String, sudo: Boolean = false): Boolean {
-        val body = JSONObject().put("sudo", sudo).toString()
-        val o = JSONObject(handle.apiPost("/api/v1/hosts/$hostId/ops/systemd/$unit/$action", body))
-        return o.optBoolean("ok", false)
-    }
+    suspend fun dockerAction(container: String, action: String): OpsActionResult =
+        parseAction(request(HttpMethod.POST, "$base/ops/docker/${segment(container)}/$action", "{}"))
 
-    suspend fun systemdLogs(hostId: String, unit: String, tail: Int = 200): String {
-        val o = JSONObject(handle.apiGet("/api/v1/hosts/$hostId/ops/systemd/$unit/logs?tail=$tail"))
-        return o.optString("lines")
-    }
+    suspend fun dockerLogs(container: String, tail: Int = LOG_LINES): OpsLog =
+        parseLog(get("ops/docker/${segment(container)}/logs?tail=$tail"))
 
-    suspend fun tailFile(hostId: String, path: String, lines: Int = 200): String {
-        val enc = URLEncoder.encode(path, "UTF-8")
-        val o = JSONObject(handle.apiGet("/api/v1/hosts/$hostId/logs/tail?path=$enc&lines=$lines"))
-        return o.optString("lines")
-    }
+    suspend fun systemdAction(unit: String, action: String, sudo: Boolean): OpsActionResult =
+        parseAction(request(HttpMethod.POST, "$base/ops/systemd/${segment(unit)}/$action", JSONObject().put("sudo", sudo).toString()))
 
-    suspend fun listCloudIntegrations(): List<CloudIntegrationInfo> =
-        parseCloudList(handle.apiGet("/api/v1/cloud/integrations"))
+    suspend fun systemdLogs(unit: String, tail: Int = LOG_LINES): OpsLog =
+        parseLog(get("ops/systemd/${segment(unit)}/logs?tail=$tail"))
 
-    suspend fun createCloudIntegration(
-        provider: String,
-        name: String,
-        token: String,
-        endpoint: String? = null,
-        defaultUser: String = "root",
-        tagPrefix: String? = null,
-    ): CloudIntegrationInfo {
-        val body = JSONObject().apply {
-            put("provider", provider)
-            put("name", name.trim())
-            put("token", token.trim())
-            put("default_user", defaultUser.trim().ifEmpty { "root" })
-            endpoint?.trim()?.takeIf { it.isNotEmpty() }?.let { put("endpoint", it) }
-            tagPrefix?.trim()?.takeIf { it.isNotEmpty() }?.let { put("tag_prefix", it) }
-        }.toString()
-        return parseCloudItem(JSONObject(handle.apiPost("/api/v1/cloud/integrations", body)))
-    }
+    /** The end of a file or, with [from], what was written since. */
+    suspend fun tailFile(path: String, from: Long? = null, lines: Int = LOG_LINES): OpsLog =
+        parseLog(get("logs/tail?path=${segment(path)}&lines=$lines" + (from?.let { "&from=$it" } ?: "")))
 
-    suspend fun syncCloudIntegration(id: String): CloudSyncResult {
-        val o = JSONObject(handle.apiPost("/api/v1/cloud/integrations/$id/sync", "{}"))
-        return CloudSyncResult(
-            discovered = o.optInt("discovered"),
-            created = o.optInt("created"),
-            updated = o.optInt("updated"),
-        )
-    }
-
-    suspend fun deleteCloudIntegration(id: String) {
-        handle.apiDelete("/api/v1/cloud/integrations/$id")
-    }
+    private suspend fun get(path: String): String = request(HttpMethod.GET, "$base/$path", null)
 
     companion object {
+        const val LOG_LINES = 300
+
+        /** A path segment (or query value): `dev-disk\x2dby.device`, `getty@tty1.service`. */
+        internal fun segment(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+        private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+        private fun JSONObject.long(key: String): Long? = if (isNull(key)) null else optLong(key)
+        private fun JSONObject.float(key: String): Float? =
+            if (isNull(key)) null else optDouble(key).takeIf { !it.isNaN() }?.toFloat()
+
+        private fun <T> JSONObject.list(key: String, item: (JSONObject) -> T): List<T> {
+            val array = optJSONArray(key) ?: JSONArray()
+            return (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let(item) }
+        }
+
         fun parseMetrics(json: String): HostMetrics {
             val o = JSONObject(json)
-            val disksArr = o.optJSONArray("disks") ?: JSONArray()
-            val disks = (0 until disksArr.length()).mapNotNull { i ->
-                disksArr.optJSONObject(i)?.let { d ->
-                    DiskMetric(
-                        mount = d.optString("mount"),
-                        totalBytes = d.optLong("total_bytes"),
-                        usedBytes = d.optLong("used_bytes"),
-                        usedPercent = d.optDouble("used_percent", 0.0).toFloat(),
-                    )
-                }
-            }
-            val psArr = o.optJSONArray("top_processes") ?: JSONArray()
-            val procs = (0 until psArr.length()).mapNotNull { i ->
-                psArr.optJSONObject(i)?.let { p ->
-                    ProcessMetric(
-                        pid = p.optInt("pid"),
-                        user = p.optString("user"),
-                        cpuPercent = p.optDouble("cpu_percent", 0.0).toFloat(),
-                        memPercent = p.optDouble("mem_percent", 0.0).toFloat(),
-                        command = p.optString("command"),
-                    )
-                }
-            }
             return HostMetrics(
                 collectedAtMs = o.optLong("collected_at_ms"),
                 hostname = o.optString("hostname"),
                 os = o.optString("os"),
-                uptimeSecs = if (o.has("uptime_secs") && !o.isNull("uptime_secs")) o.optLong("uptime_secs") else null,
-                cpuPercent = if (o.has("cpu_percent") && !o.isNull("cpu_percent")) o.optDouble("cpu_percent").toFloat() else null,
-                load1 = if (o.has("load_1") && !o.isNull("load_1")) o.optDouble("load_1").toFloat() else null,
-                memTotalBytes = if (o.has("mem_total_bytes") && !o.isNull("mem_total_bytes")) o.optLong("mem_total_bytes") else null,
-                memUsedBytes = if (o.has("mem_used_bytes") && !o.isNull("mem_used_bytes")) o.optLong("mem_used_bytes") else null,
-                netRxBytes = if (o.has("net_rx_bytes") && !o.isNull("net_rx_bytes")) o.optLong("net_rx_bytes") else null,
-                netTxBytes = if (o.has("net_tx_bytes") && !o.isNull("net_tx_bytes")) o.optLong("net_tx_bytes") else null,
-                disks = disks,
-                topProcesses = procs,
+                uptimeSecs = o.long("uptime_secs"),
+                cpuPercent = o.float("cpu_percent"),
+                load1 = o.float("load_1"),
+                memTotalBytes = o.long("mem_total_bytes"),
+                memUsedBytes = o.long("mem_used_bytes"),
+                netRxBytes = o.long("net_rx_bytes"),
+                netTxBytes = o.long("net_tx_bytes"),
+                disks = o.list("disks") {
+                    DiskMetric(it.optString("mount"), it.optLong("total_bytes"), it.optLong("used_bytes"), it.float("used_percent") ?: 0f)
+                },
+                topProcesses = o.list("top_processes") {
+                    ProcessMetric(
+                        it.optInt("pid"), it.optString("user"), it.float("cpu_percent") ?: 0f, it.float("mem_percent") ?: 0f,
+                        it.optString("command"),
+                    )
+                },
             )
         }
 
         fun parseOps(json: String): HostOpsSnapshot {
             val o = JSONObject(json)
-            val dk = o.optJSONObject("docker") ?: JSONObject()
-            val cArr = dk.optJSONArray("containers") ?: JSONArray()
-            val containers = (0 until cArr.length()).mapNotNull { i ->
-                cArr.optJSONObject(i)?.let { c ->
-                    DockerContainerInfo(
-                        id = c.optString("id"),
-                        name = c.optString("name"),
-                        image = c.optString("image"),
-                        state = c.optString("state"),
-                        status = c.optString("status"),
-                        ports = c.optString("ports"),
-                    )
-                }
-            }
-            val sd = o.optJSONObject("systemd") ?: JSONObject()
-            val uArr = sd.optJSONArray("units") ?: JSONArray()
-            val units = (0 until uArr.length()).mapNotNull { i ->
-                uArr.optJSONObject(i)?.let { u ->
-                    SystemdUnitInfo(
-                        name = u.optString("name"),
-                        activeState = u.optString("active_state"),
-                        subState = u.optString("sub_state"),
-                        description = u.optString("description"),
-                    )
-                }
-            }
-            val pt = o.optJSONObject("ports") ?: JSONObject()
-            val pArr = pt.optJSONArray("ports") ?: JSONArray()
-            val ports = (0 until pArr.length()).mapNotNull { i ->
-                pArr.optJSONObject(i)?.let { p ->
-                    ListeningPortInfo(
-                        proto = p.optString("proto"),
-                        address = p.optString("address"),
-                        port = p.optInt("port"),
-                        process = p.optString("process"),
-                        pid = if (p.has("pid") && !p.isNull("pid")) p.optInt("pid") else null,
-                        localOnly = p.optBoolean("local_only"),
-                    )
-                }
-            }
-            val fw = o.optJSONObject("firewall") ?: JSONObject()
-            val rArr = fw.optJSONArray("rules") ?: JSONArray()
-            val rules = (0 until rArr.length()).mapNotNull { i ->
-                rArr.optJSONObject(i)?.let { r ->
-                    FirewallRuleInfo(
-                        target = r.optString("target"),
-                        action = r.optString("action"),
-                        source = r.optString("source"),
-                    )
-                }
-            }
-            val cr = o.optJSONObject("cron") ?: JSONObject()
-            val jArr = cr.optJSONArray("jobs") ?: JSONArray()
-            val cronJobs = (0 until jArr.length()).mapNotNull { i ->
-                jArr.optJSONObject(i)?.let { j ->
-                    CronJobInfo(
-                        source = j.optString("source"),
-                        schedule = j.optString("schedule"),
-                        human = j.optString("human"),
-                        command = j.optString("command"),
-                    )
-                }
-            }
+            fun section(key: String) = o.optJSONObject(key) ?: JSONObject()
+            val docker = section("docker")
+            val systemd = section("systemd")
+            val ports = section("ports")
+            val firewall = section("firewall")
+            val cron = section("cron")
             return HostOpsSnapshot(
-                dockerAvailable = dk.optBoolean("available"),
-                dockerRuntime = dk.optString("runtime", "docker").ifBlank { "docker" },
-                containers = containers,
-                systemdAvailable = sd.optBoolean("available"),
-                units = units,
-                portsAvailable = pt.optBoolean("available"),
-                portsTool = pt.optString("tool").takeIf { !pt.isNull("tool") && it.isNotEmpty() },
-                ports = ports,
-                firewallAvailable = fw.optBoolean("available"),
-                firewallBackend = fw.optString("backend").takeIf { !fw.isNull("backend") && it.isNotEmpty() },
-                firewallActive = fw.optBoolean("active"),
-                firewallStatus = fw.optString("status_text"),
-                firewallRules = rules,
-                cronJobs = cronJobs,
+                docker = DockerSummary(
+                    available = docker.optBoolean("available"),
+                    runtime = docker.text("runtime"),
+                    sudo = docker.optBoolean("sudo"),
+                    error = docker.text("error"),
+                    containers = docker.list("containers") {
+                        DockerContainer(
+                            it.optString("id"), it.optString("name"), it.optString("image"), it.optString("state"),
+                            it.optString("status"), it.optString("ports"),
+                        )
+                    },
+                ),
+                systemd = SystemdSummary(
+                    available = systemd.optBoolean("available"),
+                    error = systemd.text("error"),
+                    units = systemd.list("units") {
+                        SystemdUnit(it.optString("name"), it.optString("active_state"), it.optString("sub_state"), it.optString("description"))
+                    },
+                ),
+                ports = PortsSummary(
+                    available = ports.optBoolean("available"),
+                    error = ports.text("error"),
+                    ports = ports.list("ports") {
+                        ListeningPort(
+                            it.optString("proto"), it.optString("address"), it.optInt("port"), it.optString("process"),
+                            it.long("pid")?.toInt(), it.optBoolean("local_only"),
+                        )
+                    },
+                ),
+                firewall = FirewallSummary(
+                    available = firewall.optBoolean("available"),
+                    backend = firewall.text("backend"),
+                    active = firewall.optBoolean("active"),
+                    needsRoot = firewall.optBoolean("needs_root"),
+                    error = firewall.text("error"),
+                    rules = firewall.list("rules") { FirewallRule(it.optString("target"), it.optString("action"), it.optString("source")) },
+                ),
+                cron = CronSummary(
+                    available = cron.optBoolean("available"),
+                    error = cron.text("error"),
+                    jobs = cron.list("jobs") {
+                        CronJob(
+                            it.optString("source"), it.optString("schedule"), it.optString("human"), it.optString("command"),
+                            it.text("next_run"), it.text("last_run"),
+                        )
+                    },
+                ),
             )
         }
 
-        fun parseCloudList(json: String): List<CloudIntegrationInfo> {
+        fun parseAction(json: String): OpsActionResult {
             val o = JSONObject(json)
-            val arr = o.optJSONArray("integrations") ?: JSONArray()
-            return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let(::parseCloudItem) }
+            return OpsActionResult(
+                ok = o.optBoolean("ok"),
+                timedOut = o.optBoolean("timed_out"),
+                exitCode = o.optInt("exit_code"),
+                stdout = o.optString("stdout"),
+                stderr = o.optString("stderr"),
+            )
         }
 
-        fun parseCloudItem(o: JSONObject): CloudIntegrationInfo = CloudIntegrationInfo(
-            id = o.optString("id"),
-            vaultId = o.optString("vault_id"),
-            provider = o.optString("provider"),
-            name = o.optString("name"),
-            endpoint = o.optString("endpoint").takeIf { !o.isNull("endpoint") && it.isNotEmpty() },
-            hint = o.optString("hint"),
-            lastSyncAt = if (o.has("last_sync_at") && !o.isNull("last_sync_at")) o.optLong("last_sync_at") else null,
-            lastCount = o.optLong("last_count"),
-            lastError = o.optString("last_error").takeIf { !o.isNull("last_error") && it.isNotEmpty() },
-        )
+        fun parseLog(json: String): OpsLog {
+            val o = JSONObject(json)
+            return OpsLog(o.optString("lines"), o.long("next_offset"), o.optBoolean("reset"), o.text("error"))
+        }
     }
 }

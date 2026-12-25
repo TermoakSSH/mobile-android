@@ -556,10 +556,14 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
     } else listOf(null)
     fun inScope(scope: AccountInfo?, accountId: String?) = scopes.size == 1 || accountId == scope?.id
 
+    // Accounts whose server has cloud integrations (0.8).
+    val cloudAccounts = accountList.filter { com.termoak.app.data.E2eeBook.cloud(it.id) }
     val actions: @Composable RowScope.() -> Unit = {
         if (loggedIn == true) {
-            IconButton(onClick = { showCloudSync = true }) {
-                Icon(Icons.Outlined.CloudQueue, stringResource(R.string.cloud_title))
+            if (cloudAccounts.isNotEmpty()) {
+                IconButton(onClick = { showCloudSync = true }) {
+                    Icon(Icons.Outlined.CloudQueue, stringResource(R.string.cloud_title))
+                }
             }
             IconButton(onClick = { app.accounts.sync() }, enabled = !syncing) {
                 if (syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -905,17 +909,7 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
     }
     tunnelsOf?.let { host -> HostTunnelsSheet(app, host) { tunnelsOf = null } }
     if (showCloudSync) {
-        val accId = app.accounts.current.value?.id ?: accountList.firstOrNull()?.id
-        val cloudHandle = remember(accId) { accId?.let { runCatching { app.core.account(it) }.getOrNull() } }
-        if (cloudHandle != null) {
-            CloudSyncSheet(
-                handle = cloudHandle,
-                onSynced = { reload(); app.accounts.sync() },
-                onDismiss = { showCloudSync = false },
-            )
-        } else {
-            showCloudSync = false
-        }
+        CloudAccountsSheet(app, cloudAccounts, onSynced = { reload(); app.accounts.sync() }) { showCloudSync = false }
     }
     networkTest?.let { host -> HostNetworkTest(app, host) { networkTest = null } }
     deleting?.let { host ->

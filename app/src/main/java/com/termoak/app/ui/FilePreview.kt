@@ -7,9 +7,9 @@ import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,10 +19,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
@@ -49,6 +47,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -62,6 +61,7 @@ import androidx.core.graphics.createBitmap
 import com.termoak.app.R
 import com.termoak.app.files.FilePreviewState
 import com.termoak.app.files.PreviewKind
+import com.termoak.app.files.SyntaxHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,41 +135,8 @@ internal fun FilePreviewDialog(
                             when {
                                 t == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                                 t.binary -> Hint(stringResource(R.string.files_preview_binary))
-                                editing -> {
-                                    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-                                    val fileName = preview.file.name
-                                    val visual = remember(fileName, dark) {
-                                        androidx.compose.ui.text.input.VisualTransformation { raw ->
-                                            androidx.compose.ui.text.input.TransformedText(
-                                                com.termoak.app.files.SyntaxHighlight.highlight(raw.text, fileName, dark),
-                                                androidx.compose.ui.text.input.OffsetMapping.Identity,
-                                            )
-                                        }
-                                    }
-                                    BasicTextField(
-                                        edited.orEmpty(), { edited = it },
-                                        Modifier.fillMaxSize().padding(12.dp),
-                                        textStyle = TextStyle(
-                                            fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface,
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        visualTransformation = visual,
-                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-                                    )
-                                }
-                                else -> {
-                                    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-                                    val highlighted = remember(t.text, preview.file.name, dark) {
-                                        com.termoak.app.files.SyntaxHighlight.highlight(t.text, preview.file.name, dark)
-                                    }
-                                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                        Text(
-                                            highlighted, Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-                                            fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false,
-                                        )
-                                        if (!t.whole) Hint(stringResource(R.string.files_preview_truncated))
-                                    }
-                                }
+                                editing -> TextEditor(edited.orEmpty(), preview.file.name) { edited = it }
+                                else -> TextViewer(t.text, preview.file.name, t.whole)
                             }
                         }
                         PreviewKind.IMAGE -> ImagePreview(preview.local)
@@ -186,6 +153,60 @@ internal fun FilePreviewDialog(
         ) { onDismiss() }
     }
 }
+
+/** The text of a file with its colours, drawn by lines (a long log does not freeze the screen). */
+@Composable
+private fun TextViewer(text: String, name: String, whole: Boolean) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val lines = remember(text) { text.removeSuffix("\n").split('\n') }
+    val coloured by produceState<List<AnnotatedString>?>(null, text, name, dark) {
+        value = if (!SyntaxHighlight.colours(text, name)) null else withContext(Dispatchers.Default) {
+            // By lines of the text: every line is coloured on its own.
+            lines.map { SyntaxHighlight.highlight(it, name, dark) }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+        items(lines.size) { i ->
+            Text(
+                coloured?.getOrNull(i) ?: AnnotatedString(lines[i]), Modifier.fillMaxWidth(),
+                fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp,
+            )
+        }
+        if (!whole) item { Hint(stringResource(R.string.files_preview_truncated)) }
+    }
+}
+
+/** The editor: the colours are worked out aside and come a moment after what is typed. */
+@Composable
+private fun TextEditor(text: String, name: String, onChange: (String) -> Unit) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val coloured by produceState<AnnotatedString?>(null, text, name, dark) {
+        if (!SyntaxHighlight.colours(text, name)) {
+            value = null
+            return@produceState
+        }
+        kotlinx.coroutines.delay(COLOUR_AFTER_MS)
+        value = withContext(Dispatchers.Default) { SyntaxHighlight.highlight(text, name, dark) }
+    }
+    val colours = coloured
+    val visual = remember(colours) {
+        androidx.compose.ui.text.input.VisualTransformation { raw ->
+            // The colours of an earlier text: what did not change keeps them.
+            val shown = colours?.let { SyntaxHighlight.carry(it, raw.text) } ?: AnnotatedString(raw.text)
+            androidx.compose.ui.text.input.TransformedText(shown, androidx.compose.ui.text.input.OffsetMapping.Identity)
+        }
+    }
+    BasicTextField(
+        text, onChange, Modifier.fillMaxSize().padding(12.dp),
+        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        visualTransformation = visual,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+    )
+}
+
+/** Typing pauses this long before the colours are worked out again. */
+private const val COLOUR_AFTER_MS = 150L
 
 @Composable
 private fun Hint(text: String) {

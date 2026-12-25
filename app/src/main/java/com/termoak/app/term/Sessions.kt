@@ -70,6 +70,7 @@ class Sessions(private val context: Context, private val core: TermoakCore, priv
         leftAt = null
         val away = System.currentTimeMillis() - since
         _list.value.filterIsInstance<LocalTerminal>().forEach { it.returned(away) }
+        _list.value.filterIsInstance<ServerTerminal>().forEach { it.returned() }
     }
 
     // ----- Teams security: terminals waiting for an access window connect by themselves -----
@@ -118,6 +119,7 @@ class Sessions(private val context: Context, private val core: TermoakCore, priv
                             networkLostAt = null
                             // Long enough to check the ones that still look connected.
                             _list.value.filterIsInstance<LocalTerminal>().forEach { it.returned(AutoReconnect.CHECK_AFTER_MS) }
+                            _list.value.filterIsInstance<ServerTerminal>().forEach { it.returned() }
                         }
                     }
                 },

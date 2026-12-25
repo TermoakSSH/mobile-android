@@ -87,6 +87,21 @@ class E2eeBookTest {
     }
 
     @Test
+    fun hostOperationsCloudAndAi() = runBlocking {
+        // A 0.7 server: none of it is offered.
+        E2eeBook.start("a1")
+        assertFalse(E2eeBook.ops("a1") || E2eeBook.cloud("a1") || E2eeBook.aiV2("a1"))
+        fake.info = """{"features":{"ops":{"tail":true},"cloud":null,"ai_v2":{"efforts":["low"]}}}"""
+        E2eeBook.reset()
+        E2eeBook.apiOf = { if (it == "a1") fake else null }
+        E2eeBook.start("a1")
+        assertTrue(E2eeBook.ops("a1") && E2eeBook.aiV2("a1"))
+        // The owner of the server turned the cloud integrations off.
+        assertFalse(E2eeBook.cloud("a1"))
+        assertFalse(E2eeBook.ops(null) || E2eeBook.ops("other"))
+    }
+
+    @Test
     fun pairingsOnlyOnAnUnlockedDeviceAndOnce() = runBlocking {
         E2eeBook.start("a1")
         val p = E2eePairingRequest("p1", "Pixel 9", "123456", now - 1_000, now + 600_000)

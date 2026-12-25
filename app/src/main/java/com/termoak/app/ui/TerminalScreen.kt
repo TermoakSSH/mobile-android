@@ -136,6 +136,9 @@ import com.termoak.app.TermoakApp
 import com.termoak.app.UiText
 import com.termoak.app.asString
 import com.termoak.app.data.AccountView
+import com.termoak.app.data.E2eeBook
+import com.termoak.app.data.HostOpsApi
+import com.termoak.app.data.ListeningPort
 import com.termoak.app.data.Prefs
 import com.termoak.app.data.isTelnet
 import com.termoak.app.data.uid
@@ -259,10 +262,13 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
     // Notices of this terminal ("You have the keyboard", an action that wasn't allowed...).
     LaunchedEffect(session.id) { session.toasts.collect { snackbar.showSnackbar(it.resolve(resources)) } }
     val host = remember(session.hostId) { session.hostId?.let { runCatching { app.core.getHost(it, session.accountId) }.getOrNull() } }
-    val opsHandle = remember(host?.accountId, session.accountId, loggedIn) {
-        val accId = host?.accountId ?: session.accountId
-        if (loggedIn == true && accId != null) runCatching { app.core.account(accId) }.getOrNull() else null
+    // Monitor and operations: through the server of the host's account (0.8).
+    val opsAccount = (host?.accountId ?: session.accountId)?.takeIf { loggedIn == true && E2eeBook.ops(it) }
+    val opsApi = remember(host?.id, opsAccount) {
+        if (host == null || opsAccount == null) null else app.accounts.handle(opsAccount)?.let { HostOpsApi(it, host.id) }
     }
+    /** Port the tunnels sheet offers to open at once. */
+    var tunnelPort by remember { mutableStateOf<ListeningPort?>(null) }
     // The private network the host goes through (own or its group's): "via Office" in the bar.
     val network = rememberTerminalNetwork(app, session.hostId, session.accountId)
     // Teams security: the host's team may forbid the AI (its actions are hidden here).
@@ -577,7 +583,7 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
         if (host != null && !host.isTelnet && (session as? LocalTerminal)?.telnet != true && live.isOwner) {
             DropdownMenuItem({ Text(stringResource(R.string.section_tunnels)) }, { dismiss(); tunnelsOf = host },
                 leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) })
-            if (opsHandle != null) {
+            if (opsApi != null) {
                 DropdownMenuItem({ Text(stringResource(R.string.ops_monitor)) }, { dismiss(); monitorOpen = !monitorOpen },
                     leadingIcon = { Icon(Icons.Outlined.NetworkCheck, null) })
                 DropdownMenuItem({ Text(stringResource(R.string.ops_short)) }, { dismiss(); opsOpen = true },
@@ -764,9 +770,7 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
             // ----- Broadcast banner (orange, like the desktop's) -----
             if (broadcasting) BroadcastBanner(broadcastTargets.size + 1) { app.sessions.setBroadcast(false) }
             // ----- Live agentless SSH metrics strip -----
-            if (monitorOpen && host != null && opsHandle != null) {
-                LiveMonitorStrip(opsHandle, host.id, onClose = { monitorOpen = false })
-            }
+            if (monitorOpen && opsApi != null) LiveMonitorStrip(opsApi, onClose = { monitorOpen = false })
         },
         terminal = {
             if (splitShown) {
@@ -854,16 +858,18 @@ fun TerminalScreen(app: TermoakApp, nav: NavHostController) {
     if (showShare) {
         ShareSheet(app, session, title ?: session.label) { showShare = false }
     }
-    tunnelsOf?.let { h -> HostTunnelsSheet(app, h) { tunnelsOf = null } }
+    tunnelsOf?.let { h -> HostTunnelsSheet(app, h, tunnelPort) { tunnelsOf = null; tunnelPort = null } }
     certificatesOf?.let { h -> ConnectionCertificatesDialog(app, h) { certificatesOf = null } }
     activityOf?.let { id -> ActivitySheet(app, id, title ?: session.label, onDismiss = { activityOf = null }, accountId = session.accountId) }
-    if (opsOpen && host != null && opsHandle != null) {
+    if (opsOpen && host != null && opsApi != null) {
         HostOpsSheet(
-            handle = opsHandle,
-            hostId = host.id,
-            title = title ?: session.label,
-            onExecCommand = { cmd -> session.run(cmd.trimEnd('\r', '\n')) },
-            onOpenTunnels = { tunnelsOf = host },
+            opsApi, host.label.ifBlank { session.label },
+            // Written, not run: something else may be running in the terminal.
+            onType = if (live.canWrite) ({ command ->
+                session.typeAiCommand(command, null)
+                scope.launch { snackbar.showSnackbar(resources.getString(R.string.ops_docker_shell_ready)) }
+            }) else null,
+            onTunnel = { port -> tunnelPort = port; tunnelsOf = host },
             onDismiss = { opsOpen = false },
         )
     }

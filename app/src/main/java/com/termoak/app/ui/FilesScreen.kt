@@ -176,7 +176,7 @@ fun filesSourceOf(app: TermoakApp, host: SshHost): FilesSource =
  * server for your server sessions (`null`: none, e.g. a session shared with you).
  */
 fun filesSourceOf(session: TermSession, title: String): FilesSource? = when (session) {
-    is LocalTerminal -> session.connection()?.let { FilesSource.Terminal(title, it) }
+    is LocalTerminal -> session.connection()?.let { FilesSource.Terminal(title, it, session.hostId, session.accountId) }
     is ServerTerminal -> session.hostId?.takeIf { session.live.value.isOwner }?.let {
         FilesSource.Server(title, it, session.accountId)
     }
@@ -292,9 +292,15 @@ fun FilesScreen(app: TermoakApp, nav: NavHostController, sourceId: String) {
     /** How [f] can be previewed here (`null`: only with another app). */
     fun previewKind(f: RemoteFile): PreviewKind? =
         if (f.kind == RemoteFileKind.DIR) null else PreviewKind.of(f.name, FilesViewModel.mimeOf(f.name), f.size.toLong())
+    val opsApi = remember(vm) {
+        vm.accountId?.takeIf { com.termoak.app.data.E2eeBook.ops(it) }?.let { app.accounts.handle(it) }
+            ?.let { h -> vm.hostId?.let { com.termoak.app.data.HostOpsApi(h, it) } }
+    }
+    var following by remember { mutableStateOf<RemoteFile?>(null) }
     val actions = FileActions(
         preview = { f -> previewKind(f)?.let { vm.download(f, DownloadTarget.Preview(it)) } },
         canPreview = { f -> previewKind(f) != null },
+        follow = opsApi?.let { { f -> following = f } },
         open = { f -> vm.download(f, DownloadTarget.Open) },
         share = { f -> vm.download(f, DownloadTarget.Share) },
         download = if (Build.VERSION.SDK_INT >= 29) ({ f -> vm.download(f, DownloadTarget.Downloads) }) else null,
@@ -588,6 +594,7 @@ fun FilesScreen(app: TermoakApp, nav: NavHostController, sourceId: String) {
             vm.goTo(it)
         }
     }
+    following?.let { f -> if (opsApi != null) HostOpsSheet(opsApi, vm.title, file = f.path) { following = null } }
     preview?.let { p ->
         FilePreviewDialog(
             p, canEdit = true,
@@ -628,6 +635,8 @@ private fun PathDialog(
 private class FileActions(
     val preview: (RemoteFile) -> Unit,
     val canPreview: (RemoteFile) -> Boolean,
+    /** Its last lines, as they are written (through the host's server). */
+    val follow: ((RemoteFile) -> Unit)?,
     val open: (RemoteFile) -> Unit,
     val share: (RemoteFile) -> Unit,
     val download: ((RemoteFile) -> Unit)?,
@@ -650,6 +659,7 @@ private fun ActionList(f: RemoteFile, a: FileActions, done: () -> Unit) {
     fun run(action: (RemoteFile) -> Unit): () -> Unit = { done(); action(f) }
     if (f.kind != RemoteFileKind.DIR) {
         if (a.canPreview(f)) SheetAction(Icons.Outlined.Visibility, stringResource(R.string.files_preview), onClick = run(a.preview))
+        if (PreviewKind.isText(f.name)) a.follow?.let { SheetAction(Icons.AutoMirrored.Outlined.Article, stringResource(R.string.ops_follow_file), onClick = run(it)) }
         SheetAction(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.files_open_with), onClick = run(a.open))
         SheetAction(Icons.Outlined.Share, stringResource(R.string.files_share), onClick = run(a.share))
         a.download?.let { SheetAction(Icons.Outlined.FileDownload, stringResource(R.string.files_download), onClick = run(it)) }

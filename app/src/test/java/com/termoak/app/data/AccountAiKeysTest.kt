@@ -42,16 +42,6 @@ class AccountAiKeysTest {
         val testCustom = JSONObject(AccountAiKeys.testBody("sk", "https://api.example/v1"))
         assertEquals("sk", testCustom.getString("key"))
         assertEquals("https://api.example/v1", testCustom.getString("base_url"))
-        val msg = JSONObject(AccountAiKeys.messageBody("hi", "gemini::gemini-2.5-flash", "high"))
-        assertEquals("hi", msg.getString("text"))
-        assertEquals("gemini::gemini-2.5-flash", msg.getString("provider"))
-        assertEquals("high", msg.getString("effort"))
-        val msgReset = JSONObject(AccountAiKeys.messageBody("hi", null, null))
-        assertEquals("", msgReset.getString("provider"))
-        assertEquals("", msgReset.getString("effort"))
-        val retry = JSONObject(AccountAiKeys.retryBody("deepseek::deepseek-reasoner", "high"))
-        assertEquals("deepseek::deepseek-reasoner", retry.getString("provider"))
-        assertEquals("high", retry.getString("effort"))
     }
 
     @Test

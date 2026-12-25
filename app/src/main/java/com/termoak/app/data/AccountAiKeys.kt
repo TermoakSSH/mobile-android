@@ -3,7 +3,6 @@ package com.termoak.app.data
 import com.termoak.ffi.AccountHandle
 import com.termoak.ffi.AiKeyInfo
 import com.termoak.ffi.AiKeyTestResult
-import com.termoak.ffi.AiTask
 import com.termoak.ffi.TermoakException
 import org.json.JSONArray
 import org.json.JSONException
@@ -75,46 +74,6 @@ class AccountAiKeys(private val handle: AccountHandle) {
             put("key", key?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
             baseUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { put("base_url", it) }
         }.toString()
-
-        fun messageBody(text: String, provider: String?, effort: String?): String = JSONObject().apply {
-            put("text", text)
-            put("provider", provider.orEmpty())
-            put("effort", effort.orEmpty())
-        }.toString()
-
-        /**
-         * Sends a message on an existing AI task while switching its provider/model
-         * and/or effort on the fly (server 0.8+; older servers ignore extra fields).
-         */
-        suspend fun sendMessageWithOptions(
-            handle: AccountHandle,
-            taskId: String,
-            text: String,
-            provider: String?,
-            effort: String?,
-        ): AiTask {
-            handle.apiPost("/api/v1/ai/tasks/$taskId/messages", messageBody(text, provider, effort))
-            return handle.getAiTask(taskId)
-        }
-
-        fun retryBody(provider: String?, effort: String?): String = JSONObject().apply {
-            put("provider", provider.orEmpty())
-            put("effort", effort.orEmpty())
-        }.toString()
-
-        /**
-         * Rewinds the last assistant turn of a finished task and retries it
-         * with the chosen provider/model and effort (server 0.8+).
-         */
-        suspend fun retryTask(
-            handle: AccountHandle,
-            taskId: String,
-            provider: String?,
-            effort: String?,
-        ): AiTask {
-            handle.apiPost("/api/v1/ai/tasks/$taskId/retry", retryBody(provider, effort))
-            return handle.getAiTask(taskId)
-        }
 
         fun parseKeys(json: String): List<AiKeyInfo> = parseSavedKeys(json).map { it.info }
 

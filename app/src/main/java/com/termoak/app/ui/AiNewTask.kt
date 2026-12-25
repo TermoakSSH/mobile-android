@@ -45,6 +45,7 @@ import androidx.navigation.NavHostController
 import com.termoak.app.R
 import com.termoak.app.TermoakApp
 import com.termoak.app.data.AiTaskForm
+import com.termoak.app.data.E2eeBook
 import com.termoak.app.data.isTelnet
 import com.termoak.ffi.AiPermissionMode
 import com.termoak.ffi.AiProvider
@@ -106,6 +107,7 @@ fun NewAiTaskScreen(app: TermoakApp, nav: NavHostController) {
     var fanOut by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(AiPermissionMode.ASK) }
     var planFirst by remember { mutableStateOf(false) }
+    var profile by remember { mutableStateOf<String?>(null) }
     var providers by remember { mutableStateOf<AiProviders?>(null) }
     var providerKey by remember { mutableStateOf<String?>(null) }
     var model by remember { mutableStateOf<String?>(null) }
@@ -142,6 +144,14 @@ fun NewAiTaskScreen(app: TermoakApp, nav: NavHostController) {
                 placeholder = { Text(stringResource(R.string.ai_prompt_placeholder)) },
                 minLines = 4,
             )
+            providers?.profiles?.takeIf { it.isNotEmpty() }?.let { list ->
+                AiProfileChips(list, profile) { p, text, all ->
+                    profile = p?.id
+                    // What was typed stays; another profile's question does not.
+                    if (prompt.isBlank() || prompt in all) prompt = text
+                    if (p != null) mode = p.defaultMode
+                }
+            }
             // ----- Where it runs -----
             Text(stringResource(R.string.ai_new_where), style = MaterialTheme.typography.titleSmall)
             val targets = buildList {
@@ -239,12 +249,7 @@ fun NewAiTaskScreen(app: TermoakApp, nav: NavHostController) {
                             ) { model = it }
                         }
                     }
-                    val efforts = listOf<Pair<String?, String>>(
-                        null to stringResource(R.string.ai_effort_default),
-                        "low" to stringResource(R.string.ai_effort_low),
-                        "medium" to stringResource(R.string.ai_effort_medium),
-                        "high" to stringResource(R.string.ai_effort_high),
-                    )
+                    val efforts = aiEfforts(all = E2eeBook.aiV2(account?.id))
                     Picker(stringResource(R.string.ai_effort), efforts.first { it.first == effort }.second, null, efforts) { effort = it }
                 }
             }
@@ -262,6 +267,7 @@ fun NewAiTaskScreen(app: TermoakApp, nav: NavHostController) {
                                 tag = tag?.trim()?.takeIf { target == AiTarget.TAG && it.isNotEmpty() },
                                 fanOut = fanOut && reach > 1,
                                 planFirst = planFirst,
+                                profile = profile,
                             )
                             val id = h.createAiTask(request).id
                             nav.popBackStack()

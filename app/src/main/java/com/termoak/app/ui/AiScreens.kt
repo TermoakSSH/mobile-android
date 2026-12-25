@@ -89,10 +89,10 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.termoak.app.R
 import com.termoak.app.TermoakApp
+import com.termoak.app.data.AiPick
 import com.termoak.app.data.ApprovalDecision
-import com.termoak.app.data.AccountAiKeys
-import com.termoak.app.data.AiTaskForm
 import com.termoak.app.data.ApprovalPreview
+import com.termoak.app.data.E2eeBook
 import com.termoak.app.data.RiskReason
 import com.termoak.app.data.Turn
 import com.termoak.app.data.decide
@@ -102,6 +102,7 @@ import com.termoak.app.data.stripContext
 import com.termoak.app.data.toolSummary
 import com.termoak.app.userMessage
 import com.termoak.ffi.AiApproval
+import com.termoak.ffi.AiChoice
 import com.termoak.ffi.AiPermissionMode
 import com.termoak.ffi.AiTask
 import com.termoak.ffi.AiTaskStatus
@@ -568,23 +569,14 @@ fun AiTaskScreen(app: TermoakApp, nav: NavHostController, taskId: String, accoun
 
     val t = task
     var providers by remember { mutableStateOf<com.termoak.ffi.AiProviders?>(null) }
-    var providerKey by remember { mutableStateOf<String?>(null) }
-    var providerModel by remember { mutableStateOf<String?>(null) }
-    var effort by remember { mutableStateOf<String?>(null) }
-    var providerDirty by remember { mutableStateOf(false) }
+    val pick = remember(taskId) { AiPick() }
+    // Another AI for the conversation, and retrying: servers from 0.8.
+    val aiV2 = E2eeBook.aiV2(accountId ?: app.accounts.current.value?.id)
     LaunchedEffect(api) { providers = runCatching { api?.listAiProviders() }.getOrNull() }
-    LaunchedEffect(t?.id, t?.provider) {
-        if (!providerDirty) {
-            val spec = (t?.usedProvider ?: t?.provider).orEmpty()
-            if (spec.isNotBlank()) {
-                val parts = spec.split("::", limit = 2)
-                providerKey = parts[0].takeIf { it.isNotBlank() }
-                providerModel = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-            }
-        }
-    }
+    LaunchedEffect(t?.id, t?.provider, t?.effort) { if (t != null) pick.follow(t.provider, t.effort) }
     val conversation = remember(t?.rawJson) { t?.let { parseConversation(it.rawJson) }.orEmpty() }
     var runbookOpen by remember { mutableStateOf(false) }
+    var retrying by remember { mutableStateOf(false) }
     LaunchedEffect(conversation.size) { if (conversation.isNotEmpty()) list.animateScrollToItem(conversation.size + 1) }
     FollowKeyboard(list)
 
@@ -677,36 +669,23 @@ fun AiTaskScreen(app: TermoakApp, nav: NavHostController, taskId: String, accoun
                     }
                 }
             }
-            AiQuickModelBar(
-                providers = providers,
-                providerKey = providerKey,
-                model = providerModel,
-                effort = effort,
-                onChange = { k, m, e ->
-                    providerKey = k
-                    providerModel = m
-                    effort = e
-                    providerDirty = true
-                },
-                onRetry = if (task != null && !task!!.active) {
-                    {
+            if (aiV2) {
+                AiQuickModelBar(
+                    providers, pick, allEfforts = true,
+                    onRetry = if (!t.active && !retrying) ({
+                        retrying = true
                         scope.launch {
                             try {
-                                val h = api ?: throw TermoakException.NotLoggedIn("")
-                                task = AccountAiKeys.retryTask(
-                                    h,
-                                    taskId,
-                                    AiTaskForm.provider(providerKey, providerModel),
-                                    effort,
-                                )
-                                providerDirty = false
+                                task = (api ?: throw TermoakException.NotLoggedIn("")).retryAiTask(taskId, pick.choice ?: AiChoice())
+                                pick.sent()
                             } catch (e: TermoakException) {
                                 snackbar.showAiError(e, R.string.error_send_failed, resources) { nav.navigate(Routes.AI_KEYS) }
                             }
+                            retrying = false
                         }
-                    }
-                } else null,
-            )
+                    }) else null,
+                )
+            }
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     message, { message = it }, Modifier.weight(1f),
@@ -720,13 +699,9 @@ fun AiTaskScreen(app: TermoakApp, nav: NavHostController, taskId: String, accoun
                         scope.launch {
                             try {
                                 val h = api ?: throw TermoakException.NotLoggedIn("")
-                                task = if (providerDirty) {
-                                    val updated = AccountAiKeys.sendMessageWithOptions(h, taskId, text, AiTaskForm.provider(providerKey, providerModel), effort)
-                                    providerDirty = false
-                                    updated
-                                } else {
-                                    h.sendAiMessage(taskId, text)
-                                }
+                                val choice = pick.choice
+                                task = if (choice != null) h.sendAiMessageWith(taskId, text, choice) else h.sendAiMessage(taskId, text)
+                                pick.sent()
                             } catch (e: TermoakException) {
                                 // Don't lose what was typed.
                                 if (message.isEmpty()) message = text

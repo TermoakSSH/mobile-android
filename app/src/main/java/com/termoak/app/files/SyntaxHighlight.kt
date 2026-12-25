@@ -11,6 +11,12 @@ import androidx.compose.ui.text.withStyle
  * viewer/editor (JSON, YAML/TOML/INI, shell/Nginx/Dockerfile, Rust/Python/JS/Kotlin/SQL).
  */
 object SyntaxHighlight {
+    /** Longer texts are shown plain: colouring them on every key stroke would make typing slow. */
+    const val MAX_CHARS = 80_000
+
+    /** A line longer than this (minified JSON) stays plain. */
+    private const val MAX_LINE = 5_000
+
     enum class Kind { PLAIN, COMMENT, STRING, KEYWORD, NUMBER, KEY }
     enum class Lang { JSON, YAML_TOML, SHELL_CONF, CODE, PLAIN }
 
@@ -37,7 +43,7 @@ object SyntaxHighlight {
     }
 
     fun tokenizeLine(line: String, lang: Lang): List<Pair<String, Kind>> {
-        if (lang == Lang.PLAIN || line.isEmpty()) return listOf(line to Kind.PLAIN)
+        if (lang == Lang.PLAIN || line.isEmpty() || line.length > MAX_LINE) return listOf(line to Kind.PLAIN)
         val trimmed = line.trimStart()
         if ((lang == Lang.YAML_TOML || lang == Lang.SHELL_CONF) && trimmed.startsWith("#")) {
             return listOf(line to Kind.COMMENT)
@@ -80,7 +86,9 @@ object SyntaxHighlight {
                     if (s[i] == q) { i++; break }
                     i++
                 }
-                val kind = if (lang == Lang.JSON && s.substring(i).trimStart().startsWith(":")) Kind.KEY else Kind.STRING
+                var next = i
+                while (next < s.length && s[next].isWhitespace()) next++
+                val kind = if (lang == Lang.JSON && next < s.length && s[next] == ':') Kind.KEY else Kind.STRING
                 out.add(s.substring(start, i) to kind)
                 plainStart = i
                 continue
@@ -110,9 +118,12 @@ object SyntaxHighlight {
         return out
     }
 
+    /** Whether [highlight] colours it (it takes a while: not on the main thread). */
+    fun colours(text: String, filename: String): Boolean = text.length <= MAX_CHARS && languageOf(filename) != Lang.PLAIN
+
     fun highlight(text: String, filename: String, dark: Boolean): AnnotatedString {
+        if (!colours(text, filename)) return AnnotatedString(text)
         val lang = languageOf(filename)
-        if (lang == Lang.PLAIN) return AnnotatedString(text)
         val comment = if (dark) Color(0xFF8B949E) else Color(0xFF6E7781)
         val str = if (dark) Color(0xFF9FD36B) else Color(0xFF116329)
         val kw = if (dark) Color(0xFF7CB7F5) else Color(0xFF0550AE)
@@ -136,5 +147,28 @@ object SyntaxHighlight {
                 if (idx < lines.lastIndex) append('\n')
             }
         }
+    }
+
+    /**
+     * The colours of [old] on [text], a later version of it: they stay in
+     * the start and the end that are the same (moved by what was typed).
+     */
+    fun carry(old: AnnotatedString, text: String): AnnotatedString {
+        if (old.text == text) return old
+        val shorter = minOf(old.length, text.length)
+        var start = 0
+        while (start < shorter && old.text[start] == text[start]) start++
+        var end = 0
+        while (end < shorter - start && old.text[old.length - 1 - end] == text[text.length - 1 - end]) end++
+        val moved = text.length - old.length
+        val tail = old.length - end
+        val spans = old.spanStyles.mapNotNull { s ->
+            when {
+                s.end <= start -> s
+                s.start >= tail -> s.copy(start = s.start + moved, end = s.end + moved)
+                else -> null
+            }
+        }
+        return AnnotatedString(text, spans)
     }
 }

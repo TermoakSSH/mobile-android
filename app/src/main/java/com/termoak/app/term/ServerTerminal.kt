@@ -45,9 +45,20 @@ class ServerTerminal(
     accountId: String? = null,
     /** A new session is recorded on the server (`null`: as the host says). */
     private val record: Boolean? = null,
-) : TermSession(label, hostId, accountId), ServerTerminalListener {
+) : TermSession(label, hostId, accountId) {
     @Volatile var sessionId: String? = sessionId
         private set
+
+    /** One attachment to the session: what still arrives from an earlier one is ignored. */
+    private inner class Attachment : ServerTerminalListener {
+        override fun onEvent(event: ServerTerminalEvent) {
+            if (attachment === this) handleEvent(event)
+        }
+    }
+
+    private val attachLock = Any()
+    /** The one in use or being opened (`null`: detached). */
+    @Volatile private var attachment: Attachment? = null
     @Volatile private var handle: ServerTerminalHandle? = null
     override val persistent = true
 
@@ -58,10 +69,14 @@ class ServerTerminal(
     @Volatile private var remoteRows = 0
     /** The server said hello (before it, what you can do is not known yet). */
     @Volatile private var helloSeen = false
-    /** Silent auto-reconnect attempts on transient network drops (Wi-Fi ↔ 4G/5G). */
-    @Volatile private var autoRetries = 0
+    /** Attempts to attach again after losing the connection (Wi-Fi ↔ 4G/5G; the engine tried for a while first). */
+    @Volatile private var retries = 0
+    /** Attaching again: the whole history comes, in place of what is on screen. */
+    @Volatile private var resetOnHello = false
+    /** Closed because the connection was lost: the session may still be there. */
+    @Volatile private var lost = false
     @Volatile private var userClosed = false
-    private var retryJob: kotlinx.coroutines.Job? = null
+    @Volatile private var retryJob: kotlinx.coroutines.Job? = null
 
     init {
         if (!owner) _live.value = LiveShare(isOwner = false, access = SessionAccess.VIEW, canWrite = false)
@@ -85,7 +100,11 @@ class ServerTerminal(
     val asGuest: Boolean get() = link != null && !link.asAccount
 
     override fun start() {
-        if (handle != null) return
+        val mine = synchronized(attachLock) {
+            if (attachment != null) return
+            Attachment().also { attachment = it }
+        }
+        lost = false
         _state.value = TermState.Connecting(uiText(R.string.term_connecting_server))
         scope.launch {
             try {
@@ -98,7 +117,9 @@ class ServerTerminal(
                                 if (sendCredentials) acc.openServerSessionUnlocked(hostId!!, screen.cols(), screen.rows(), label, record)
                                 else acc.openServerSession(hostId!!, screen.cols(), screen.rows(), label, record)
                                 ).id
-                        acc.attachServerSession(id, this@ServerTerminal)
+                        // From here on it exists: another attempt attaches to it.
+                        sessionId = id
+                        acc.attachServerSession(id, mine)
                     }
                     link == null -> {
                         val id = sessionId
@@ -106,15 +127,27 @@ class ServerTerminal(
                                 if (sendCredentials) core.openServerSessionUnlocked(hostId!!, screen.cols(), screen.rows(), label, record)
                                 else core.openServerSession(hostId!!, screen.cols(), screen.rows(), label, record)
                                 ).id
-                        core.attachServerSession(id, this@ServerTerminal)
+                        sessionId = id
+                        core.attachServerSession(id, mine)
                     }
-                    link.asAccount -> core.joinLink(link.token, this@ServerTerminal)
-                    else -> joinSharedSessionAs(link.server, link.token, link.name, this@ServerTerminal)
+                    link.asAccount -> core.joinLink(link.token, mine)
+                    else -> joinSharedSessionAs(link.server, link.token, link.name, mine)
                 }
-                handle = h
+                val current = synchronized(attachLock) { (attachment === mine).also { if (it) handle = h } }
+                if (!current) {
+                    // Closed (or started again) meanwhile.
+                    detach(h)
+                    return@launch
+                }
                 sessionId = h.sessionId()
                 syncFromHandle()
             } catch (e: TermoakException) {
+                synchronized(attachLock) {
+                    if (attachment !== mine) return@launch
+                    attachment = null
+                }
+                lost = Reattach.worthRetrying(e)
+                if (lost && retry()) return@launch
                 noteAccessError(e)
                 noteE2eeError(e)
                 _state.value = TermState.Closed(e.toUiText(R.string.term_open_session_failed))
@@ -177,11 +210,47 @@ class ServerTerminal(
     override fun release() {
         retryJob?.cancel()
         retryJob = null
-        handle?.let {
-            runCatching { it.detach() }
-            it.close()
+        drop()
+    }
+
+    private fun drop() {
+        val h = synchronized(attachLock) {
+            attachment = null
+            handle.also { handle = null }
         }
-        handle = null
+        if (h != null) detach(h)
+    }
+
+    private fun detach(h: ServerTerminalHandle) {
+        runCatching { h.detach() }
+        h.close()
+    }
+
+    /**
+     * Attaches again in a while, after losing the connection. `false`: there
+     * is no session to go back to, or it was tried enough.
+     */
+    private fun retry(): Boolean {
+        if (userClosed || sessionId == null || _live.value.ended != null || closeReason != null) return false
+        val wait = Reattach.delayMs(retries + 1) ?: return false
+        retries++
+        resetOnHello = true
+        drop()
+        _state.value = TermState.Connecting(uiText(R.string.term_reconnecting))
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            kotlinx.coroutines.delay(wait)
+            if (!userClosed) start()
+        }
+        return true
+    }
+
+    /** The app came back or there is a network again: a session lost meanwhile is attached again. */
+    fun returned() {
+        if (!lost || userClosed || _state.value !is TermState.Closed) return
+        retries = 0
+        resetOnHello = true
+        start()
     }
 
     override fun close() {
@@ -193,9 +262,8 @@ class ServerTerminal(
 
     override fun reconnect() {
         userClosed = false
-        autoRetries = 0
-        retryJob?.cancel()
-        retryJob = null
+        retries = 0
+        resetOnHello = false
         helloSeen = false
         closeReason = null
         _live.update { it.copy(ended = null, waiting = null) }
@@ -287,12 +355,16 @@ class ServerTerminal(
 
     // ----- Events (their own thread, in order) -----
 
-    override fun onEvent(event: ServerTerminalEvent) {
+    private fun handleEvent(event: ServerTerminalEvent) {
         when (event) {
             is ServerTerminalEvent.Hello -> {
                 helloSeen = true
-                autoRetries = 0
-                retryJob?.cancel()
+                retries = 0
+                if (resetOnHello) {
+                    resetOnHello = false
+                    screen.reset()
+                    onScreenChanged()
+                }
                 val s = event.session
                 _title.value = s.title.ifBlank { null }
                 remoteCols = s.cols.toInt()
@@ -404,32 +476,10 @@ class ServerTerminal(
                     _state.value = TermState.Closed(endMessage(event.code)?.let { uiText(it) } ?: UiText.Raw(event.message))
                 }
             }
-            is ServerTerminalEvent.Closed -> if (_state.value !is TermState.Closed) {
-                // Transient network drop (Wi-Fi ↔ cellular): transparently re-attach
-                // to the persistent server session with backoff before showing Closed.
-                val canAutoRetry = !userClosed && sessionId != null && _live.value.ended == null &&
-                    closeReason == null && autoRetries < 6
-                if (canAutoRetry) {
-                    val attempt = ++autoRetries
-                    val delayMs = when (attempt) {
-                        1 -> 800L
-                        2 -> 1500L
-                        3 -> 3000L
-                        4 -> 5000L
-                        5 -> 8000L
-                        else -> 12000L
-                    }
-                    handle?.let { runCatching { it.detach() } }
-                    handle = null
-                    _state.value = TermState.Connecting(uiText(R.string.term_connecting_server))
-                    retryJob?.cancel()
-                    retryJob = scope.launch {
-                        kotlinx.coroutines.delay(delayMs)
-                        if (!userClosed && _live.value.ended == null) start()
-                    }
-                } else {
-                    _state.value = TermState.Closed(uiText(R.string.term_server_session_closed))
-                }
+            is ServerTerminalEvent.Closed -> if (_state.value !is TermState.Closed && !retry()) {
+                lost = !userClosed && _live.value.ended == null && closeReason == null
+                drop()
+                _state.value = TermState.Closed(uiText(R.string.term_server_session_closed))
             }
             else -> Unit
         }

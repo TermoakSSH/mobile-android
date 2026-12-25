@@ -50,7 +50,17 @@ object E2eeBook {
     @Volatile var now: () -> Long = { System.currentTimeMillis() }
 
     /** What the server of an account has. */
-    data class Features(val e2ee: Boolean, val sso: Boolean, val audit: AuditRules.Features?)
+    data class Features(
+        val e2ee: Boolean,
+        val sso: Boolean,
+        val audit: AuditRules.Features?,
+        /** Monitor and operations of the hosts (0.8). */
+        val ops: Boolean = false,
+        /** Cloud integrations (0.8; the administrator can turn them off). */
+        val cloud: Boolean = false,
+        /** Another AI or effort for a message or a retry of a task (0.8). */
+        val aiV2: Boolean = false,
+    )
 
     private val features = mutableStateMapOf<String, Features>()
     private val status = mutableStateMapOf<String, E2eeStatus>()
@@ -77,7 +87,10 @@ object E2eeBook {
 
     fun parseFeatures(infoJson: String): Features = runCatching {
         val f = JSONObject(infoJson).optJSONObject("features") ?: JSONObject()
-        Features(e2ee = f.optBoolean("e2ee", false), sso = f.optBoolean("sso", false), audit = AuditRules.features(infoJson))
+        Features(
+            e2ee = f.optBoolean("e2ee", false), sso = f.optBoolean("sso", false), audit = AuditRules.features(infoJson),
+            ops = f.optJSONObject("ops") != null, cloud = f.optJSONObject("cloud") != null, aiV2 = f.optJSONObject("ai_v2") != null,
+        )
     }.getOrDefault(Features(false, false, null))
 
     fun features(accountId: String?): Features? = accountId?.let { features[it] }
@@ -88,6 +101,12 @@ object E2eeBook {
     fun ssoSupported(accountId: String?): Boolean = features(accountId)?.sso == true
 
     fun audit(accountId: String?): AuditRules.Features? = features(accountId)?.audit
+
+    fun ops(accountId: String?): Boolean = features(accountId)?.ops == true
+
+    fun cloud(accountId: String?): Boolean = features(accountId)?.cloud == true
+
+    fun aiV2(accountId: String?): Boolean = features(accountId)?.aiV2 == true
 
     fun supportedAccounts(): List<String> = features.filterValues { it.e2ee }.keys.toList()
 

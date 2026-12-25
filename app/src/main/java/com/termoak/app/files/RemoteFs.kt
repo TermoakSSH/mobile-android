@@ -18,14 +18,23 @@ sealed class FilesSource {
     /** Shown as the screen's title (the host or the terminal). */
     abstract val title: String
 
+    /** The host and its account (`null`: This device), for what its server can also do. */
+    abstract val hostId: String?
+    abstract val accountId: String?
+
     /** The SSH connection of an open terminal: it stays open when the browser closes. */
-    class Terminal(override val title: String, val session: SshSession) : FilesSource()
+    class Terminal(
+        override val title: String,
+        val session: SshSession,
+        override val hostId: String? = null,
+        override val accountId: String? = null,
+    ) : FilesSource()
 
     /** Connect from the phone (asking for the host key or a password if needed). */
-    class Connect(override val title: String, val hostId: String, val accountId: String?) : FilesSource()
+    class Connect(override val title: String, override val hostId: String, override val accountId: String?) : FilesSource()
 
     /** SFTP done by the server of the host's account (Strict Use-only hosts, server sessions). */
-    class Server(override val title: String, val hostId: String, val accountId: String?) : FilesSource()
+    class Server(override val title: String, override val hostId: String, override val accountId: String?) : FilesSource()
 }
 
 /**

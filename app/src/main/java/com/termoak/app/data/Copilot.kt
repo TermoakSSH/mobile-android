@@ -15,6 +15,8 @@ import com.termoak.app.term.TermSession
 import com.termoak.app.toUiText
 import com.termoak.ffi.AccountHandle
 import com.termoak.ffi.AiPermissionMode
+import com.termoak.ffi.AiChoice
+import com.termoak.ffi.AiProfile
 import com.termoak.ffi.AiProviders
 import com.termoak.ffi.AiTask
 import com.termoak.ffi.AiTaskRequest
@@ -155,15 +157,18 @@ class CopilotChat internal constructor(
     /** Providers available on the account's server (loaded lazily for the picker). */
     var providers by mutableStateOf<AiProviders?>(null)
         private set
-    /** Chosen provider key (`null` = server default), model (`null` = provider default) and effort. */
-    var providerKey by mutableStateOf<String?>(null)
+    /** Provider, model and effort. */
+    val pick = AiPick()
+    /** The routine job of a new conversation (its id), if one was chosen. */
+    var profile by mutableStateOf<String?>(null)
         private set
-    var providerModel by mutableStateOf<String?>(null)
-        private set
-    var effort by mutableStateOf<String?>(null)
-        private set
-    /** True when provider/model/effort changed since the last message sent on this task. */
-    private var providerDirty = false
+
+    /** The server lets a conversation change its AI and retry its last answer (0.8). */
+    private val aiV2: Boolean get() = E2eeBook.aiV2(accountId)
+
+    /** The AI can be chosen now: always before the first message. */
+    val canPick: Boolean get() = taskId == null || aiV2
+    val canRetry: Boolean get() = aiV2 && taskId != null && !active && sending == null
 
     fun loadProviders() {
         scope.launch {
@@ -171,12 +176,18 @@ class CopilotChat internal constructor(
         }
     }
 
-    fun selectProvider(key: String?, model: String?, effort: String?) {
-        providerKey = key
-        providerModel = model
-        this.effort = effort
-        providerDirty = true
+    /** A routine job: its permissions and, in an empty box, its question. `null` leaves it. */
+    fun chooseProfile(p: AiProfile?, prompt: String, prompts: List<String>) {
+        profile = p?.id
+        if (p == null) {
+            if (draft in prompts) draft = ""
+            return
+        }
+        mode = p.defaultMode
+        // What was typed stays; another profile's question does not.
+        if (draft.isBlank() || draft in prompts) draft = prompt
     }
+
     /** What is being typed (kept when switching tabs). */
     var draft by mutableStateOf("")
     var status by mutableStateOf<AiTaskStatus?>(null)
@@ -228,6 +239,7 @@ class CopilotChat internal constructor(
         sending = null
         clearLive()
         notices = emptyList()
+        profile = null
         sentCommand = null
         selection = null
         removed = emptySet()
@@ -320,21 +332,16 @@ class CopilotChat internal constructor(
                 val id = taskId
                 val (prompt, session) = prepare(id == null)
                 if (gen != generation) return@launch
-                val spec = AiTaskForm.provider(providerKey, providerModel)
-                val task = if (id == null) {
-                    val created = api().createAiTask(
-                        AiTaskRequest(prompt = prompt, title = null, mode = mode, provider = spec,
-                            hostIds = hostIds, sessionId = session, effort = effort),
+                val choice = pick.choice
+                val task = when {
+                    id == null -> api().createAiTask(
+                        AiTaskRequest(prompt = prompt, title = null, mode = mode, provider = pick.spec,
+                            hostIds = hostIds, sessionId = session, effort = pick.effort, profile = profile),
                     )
-                    providerDirty = false
-                    created
-                } else if (providerDirty) {
-                    val updated = AccountAiKeys.sendMessageWithOptions(api(), id, prompt, spec, effort)
-                    providerDirty = false
-                    updated
-                } else {
-                    api().sendAiMessage(id, prompt)
+                    choice != null -> api().sendAiMessageWith(id, prompt, choice)
+                    else -> api().sendAiMessage(id, prompt)
                 }
+                pick.sent()
                 if (gen != generation) return@launch
                 if (session != null) sessionId = session
                 // What was attached went with it: not offered again.
@@ -368,7 +375,7 @@ class CopilotChat internal constructor(
     fun cancel() {
         val id = taskId ?: return
         scope.launch {
-            runCatching { api().cancelAiTask(id) }.onFailure { error = it.message?.let { m -> UiText.Raw(m) } }
+            runCatching { api().cancelAiTask(id) }.onFailure { error = it.toUiText(R.string.copilot_load_failed) }
             load()
         }
     }
@@ -378,15 +385,13 @@ class CopilotChat internal constructor(
         val id = taskId ?: return
         if (active || sending != null) return
         val gen = generation
-        val spec = AiTaskForm.provider(providerKey, providerModel)
-        val eff = effort
         sending = ""
         error = null
         scope.launch {
             try {
-                val updated = AccountAiKeys.retryTask(api(), id, spec, eff)
+                val updated = api().retryAiTask(id, pick.choice ?: AiChoice())
                 if (gen != generation) return@launch
-                providerDirty = false
+                pick.sent()
                 apply(updated)
             } catch (e: TermoakException) {
                 if (gen == generation) {
@@ -428,6 +433,7 @@ class CopilotChat internal constructor(
         status = task.status
         // After "Always approve" the task switches to Autonomous.
         mode = task.mode
+        pick.follow(task.provider, task.effort)
         approvals = task.pendingApprovals.map {
             CopilotApproval(it.id, it.tool, it.summary, toolSummary(it.inputJson), ApprovalPreview.of(it.preview))
         }

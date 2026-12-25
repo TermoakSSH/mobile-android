@@ -1,39 +1,51 @@
 package com.termoak.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,480 +53,633 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.termoak.app.R
-import com.termoak.app.data.CloudIntegrationInfo
-import com.termoak.app.data.HostMetrics
+import com.termoak.app.UiText
+import com.termoak.app.asString
+import com.termoak.app.data.CronSummary
+import com.termoak.app.data.DockerContainer
+import com.termoak.app.data.DockerSummary
+import com.termoak.app.data.FirewallSummary
 import com.termoak.app.data.HostOpsApi
 import com.termoak.app.data.HostOpsSnapshot
-import com.termoak.ffi.AccountHandle
+import com.termoak.app.data.ListeningPort
+import com.termoak.app.data.LogBuffer
+import com.termoak.app.data.OpsActionResult
+import com.termoak.app.data.OpsLog
+import com.termoak.app.data.OpsRules
+import com.termoak.app.data.PortsSummary
+import com.termoak.app.data.SystemdSummary
+import com.termoak.app.data.SystemdUnit
+import com.termoak.app.toUiText
+import com.termoak.app.uiText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private fun formatBytes(b: Long?): String {
-    if (b == null || b < 0) return "—"
-    val units = arrayOf("B", "KB", "MB", "GB", "TB")
-    var v = b.toDouble()
-    var u = 0
-    while (v >= 1024 && u < units.lastIndex) {
-        v /= 1024.0
-        u++
-    }
-    return if (v >= 100 || u == 0) "%.0f %s".format(v, units[u]) else "%.1f %s".format(v, units[u])
+internal enum class OpsTab(@StringRes val label: Int) {
+    PORTS(R.string.ops_tab_ports),
+    DOCKER(R.string.ops_tab_docker),
+    SYSTEMD(R.string.ops_tab_systemd),
+    FIREWALL(R.string.ops_tab_firewall),
+    CRON(R.string.ops_tab_cron),
+    FILE(R.string.ops_tab_tail),
 }
 
-/**
- * Compact live agentless SSH server metrics strip rendered under the terminal
- * bar while enabled (CPU, RAM, disk, load, expandable top processes).
- */
-@Composable
-internal fun LiveMonitorStrip(
-    handle: AccountHandle,
-    hostId: String,
-    onClose: () -> Unit,
-) {
-    val api = remember(handle) { HostOpsApi(handle) }
-    var metrics by remember(hostId) { mutableStateOf<HostMetrics?>(null) }
-    var error by remember(hostId) { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf(false) }
+internal enum class OpsAction(val id: String, @StringRes val label: Int, @StringRes val done: Int) {
+    START("start", R.string.ops_action_start, R.string.ops_done_start),
+    STOP("stop", R.string.ops_action_stop, R.string.ops_done_stop),
+    RESTART("restart", R.string.ops_action_restart, R.string.ops_done_restart),
+    UNPAUSE("unpause", R.string.ops_action_unpause, R.string.ops_done_unpause),
+}
 
-    LaunchedEffect(handle, hostId) {
-        while (true) {
-            runCatching { api.metrics(hostId) }
-                .onSuccess { metrics = it; error = null }
-                .onFailure { error = it.message }
-            delay(5000)
-        }
-    }
+/** A log that can be read: of a container, a service or a file. */
+internal sealed interface LogTarget {
+    val name: String
 
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val m = metrics
-                if (m == null) {
-                    Text(
-                        error ?: stringResource(R.string.ops_monitor_loading),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val cpu = m.cpuPercent?.let { "CPU %.1f%%".format(it) } ?: "CPU —"
-                        val ram = if (m.memTotalBytes != null) "RAM ${formatBytes(m.memUsedBytes)}/${formatBytes(m.memTotalBytes)}" else "RAM —"
-                        val rootDisk = m.disks.firstOrNull { it.mount == "/" } ?: m.disks.firstOrNull()
-                        val disk = rootDisk?.let { "${it.mount} %.0f%%".format(it.usedPercent) } ?: "Disk —"
-                        val load = m.load1?.let { "Load %.2f".format(it) } ?: ""
-                        Text(cpu, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        Text(ram, style = MaterialTheme.typography.labelSmall)
-                        Text(disk, style = MaterialTheme.typography.labelSmall)
-                        if (load.isNotEmpty()) Text(load, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick = { expanded = !expanded }) {
-                        Text(
-                            stringResource(if (expanded) R.string.ops_monitor_less else R.string.ops_monitor_details),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-                IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Outlined.Close, stringResource(R.string.common_close), Modifier.size(16.dp))
-                }
-            }
-            if (expanded && metrics != null) {
-                val m = metrics!!
-                HorizontalDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    m.disks.forEach { d ->
-                        Text(
-                            "${d.mount}: ${formatBytes(d.usedBytes)} / ${formatBytes(d.totalBytes)} (%.0f%%)".format(d.usedPercent),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    m.topProcesses.take(5).forEach { p ->
-                        Text(
-                            "%.1f%% CPU  %.1f%% MEM  %s (%s)".format(p.cpuPercent, p.memPercent, p.command, p.user),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            HorizontalDivider()
-        }
+    data class Container(val id: String, override val name: String) : LogTarget
+    data class Service(override val name: String) : LogTarget
+    data class File(val path: String) : LogTarget {
+        override val name: String get() = path
     }
 }
 
+private suspend fun HostOpsApi.read(target: LogTarget, from: Long?): OpsLog = when (target) {
+    is LogTarget.Container -> dockerLogs(target.id)
+    is LogTarget.Service -> systemdLogs(target.name)
+    is LogTarget.File -> tailFile(target.path, from)
+}
+
+/** An action waiting for a yes. */
+private data class OpsAsk(val key: String, val name: String, val action: OpsAction, val lifeline: Boolean, val run: suspend () -> OpsActionResult)
+
+/** The outcome of an action. */
+private data class OpsNotice(val text: UiText, val error: Boolean)
+
 /**
- * Bottom sheet for agentless Docker / Podman containers, systemd services, and
- * filtered live log viewer (`tail -f`).
+ * Ports, containers, services, firewall, scheduled jobs and logs of a host,
+ * read by the server over SSH. [onType] writes a command in the terminal
+ * (never with Enter) and [onTunnel] opens a tunnel to a port; without them
+ * those buttons are not there. [file]: a log to open at once.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HostOpsSheet(
-    handle: AccountHandle,
-    hostId: String,
+    api: HostOpsApi,
     title: String,
-    onExecCommand: (String) -> Unit,
-    onOpenTunnels: (() -> Unit)? = null,
+    onType: ((String) -> Unit)? = null,
+    onTunnel: ((ListeningPort) -> Unit)? = null,
+    file: String? = null,
     onDismiss: () -> Unit,
 ) {
-    val api = remember(handle) { HostOpsApi(handle) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        HostOpsPanel(
+            api, title, Modifier.fillMaxHeight(0.95f),
+            onType = onType?.let { type -> { onDismiss(); type(it) } },
+            onTunnel = onTunnel?.let { open -> { onDismiss(); open(it) } },
+            file = file,
+        )
+    }
+}
+
+/** What [HostOpsSheet] shows (also drawn alone by the tests). */
+@Composable
+internal fun HostOpsPanel(
+    api: HostOpsApi,
+    title: String,
+    modifier: Modifier = Modifier,
+    onType: ((String) -> Unit)? = null,
+    onTunnel: ((ListeningPort) -> Unit)? = null,
+    file: String? = null,
+) {
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) } // 0=Ports, 1=Docker, 2=systemd, 3=Firewall, 4=Cron, 5=Tail
-    var snapshot by remember { mutableStateOf<HostOpsSnapshot?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var logText by remember { mutableStateOf<String?>(null) }
-    var logFilter by remember { mutableStateOf("") }
-    var portQuery by remember { mutableStateOf("") }
-    var portLocalOnly by remember { mutableStateOf(false) }
-    var sdQuery by remember { mutableStateOf("") }
-    var sdFailedOnly by remember { mutableStateOf(false) }
-    var sdSudo by remember { mutableStateOf(false) }
-    var cronQuery by remember { mutableStateOf("") }
-    var tailPath by remember { mutableStateOf("/var/log/syslog") }
-    var tailFollow by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(if (file != null) OpsTab.FILE else OpsTab.PORTS) }
+    var snapshot by remember(api) { mutableStateOf<HostOpsSnapshot?>(null) }
+    var loading by remember(api) { mutableStateOf(false) }
+    var error by remember(api) { mutableStateOf<UiText?>(null) }
+    var notice by remember(api) { mutableStateOf<OpsNotice?>(null) }
+    var busy by remember(api) { mutableStateOf(emptySet<String>()) }
+    var ask by remember(api) { mutableStateOf<OpsAsk?>(null) }
+    /** Log of a container or a service, over the list. */
+    var log by remember(api) { mutableStateOf<LogTarget?>(null) }
 
-    fun reload() {
+    suspend fun reload() {
         loading = true
-        error = null
+        attempt { api.ops() }.onSuccess { snapshot = it; error = null }.onFailure { error = it.toUiText(R.string.ops_load_failed) }
+        loading = false
+    }
+
+    fun run(a: OpsAsk) {
+        if (a.key in busy) return
+        busy = busy + a.key
+        notice = null
         scope.launch {
-            runCatching { api.ops(hostId) }
-                .onSuccess { snapshot = it }
-                .onFailure { error = it.message }
-            loading = false
+            val result = attempt { a.run() }
+            notice = result.fold(
+                { r ->
+                    when {
+                        r.ok -> OpsNotice(uiText(a.action.done, a.name), error = false)
+                        r.timedOut -> OpsNotice(uiText(R.string.ops_timed_out, a.name), error = true)
+                        else -> OpsNotice(uiText(R.string.ops_failed, a.name, OpsRules.failure(r)), error = true)
+                    }
+                },
+                { OpsNotice(uiText(R.string.ops_failed, a.name, it.toUiText(R.string.ops_load_failed)), error = true) },
+            )
+            reload()
+            busy = busy - a.key
         }
     }
 
-    LaunchedEffect(hostId) { reload() }
+    /** Stopping and restarting cut whoever is using it: they ask first. */
+    fun act(a: OpsAsk) = if (a.action == OpsAction.STOP || a.action == OpsAction.RESTART) ask = a else run(a)
 
-    LaunchedEffect(tab, tailFollow, tailPath) {
-        if (tab == 5 && tailFollow && tailPath.isNotBlank()) {
-            while (true) {
-                runCatching { api.tailFile(hostId, tailPath.trim(), 200) }
-                    .onSuccess { logText = it }
-                    .onFailure { error = it.message }
-                delay(2500)
+    // The file log needs nothing of the rest.
+    LaunchedEffect(api, tab == OpsTab.FILE) { if (tab != OpsTab.FILE && snapshot == null) reload() }
+
+    Column(modifier.fillMaxWidth().testTag("host-ops"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val opened = log
+        if (opened != null) {
+            BackHandler { log = null }
+            LogView(api, opened, Modifier.weight(1f), onBack = { log = null })
+            return@Column
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.ops_title, title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (tab != OpsTab.FILE) {
+                IconButton(onClick = { scope.launch { reload() } }, enabled = !loading) {
+                    if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Outlined.Refresh, stringResource(R.string.common_refresh))
+                }
             }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OpsTab.entries.forEach { t -> FilterChip(tab == t, { tab = t }, { Text(stringResource(t.label)) }) }
+        }
+        notice?.let { n -> NoticeLine(n) { notice = null } }
+        if (tab == OpsTab.FILE) {
+            FileLog(api, file, Modifier.weight(1f))
+            return@Column
+        }
+        error?.let {
+            Text(it.asString(), Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        val s = snapshot
+        if (s == null) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (loading) CircularProgressIndicator()
+                else if (error != null) TextButton(onClick = { scope.launch { reload() } }) { Text(stringResource(R.string.activity_retry)) }
+            }
+            return@Column
+        }
+        when (tab) {
+            OpsTab.PORTS -> PortList(s.ports, Modifier.weight(1f), onTunnel)
+            OpsTab.DOCKER -> ContainerList(
+                s.docker, Modifier.weight(1f), busy, onType,
+                onLogs = { log = LogTarget.Container(it.id, it.name) },
+                onAction = { c, action -> act(OpsAsk("d:${c.id}", c.name, action, lifeline = false) { api.dockerAction(c.id, action.id) }) },
+            )
+            OpsTab.SYSTEMD -> UnitList(
+                s.systemd, Modifier.weight(1f), busy,
+                onLogs = { log = LogTarget.Service(it.name) },
+                onAction = { u, action, sudo ->
+                    act(OpsAsk("s:${u.name}", u.name, action, OpsRules.isLifeline(u.name)) { api.systemdAction(u.name, action.id, sudo) })
+                },
+            )
+            OpsTab.FIREWALL -> FirewallList(s.firewall, Modifier.weight(1f))
+            OpsTab.CRON -> CronList(s.cron, Modifier.weight(1f))
+            OpsTab.FILE -> Unit
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${stringResource(R.string.ops_short)} · $title", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = { reload() }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.ops_refresh)) }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0; logText = null }, label = { Text(stringResource(R.string.ops_tab_ports)) })
-                FilterChip(selected = tab == 1, onClick = { tab = 1; logText = null }, label = { Text("Docker") })
-                FilterChip(selected = tab == 2, onClick = { tab = 2; logText = null }, label = { Text("systemd") })
-                FilterChip(selected = tab == 3, onClick = { tab = 3; logText = null }, label = { Text(stringResource(R.string.ops_tab_firewall)) })
-                FilterChip(selected = tab == 4, onClick = { tab = 4; logText = null }, label = { Text(stringResource(R.string.ops_tab_cron)) })
-                FilterChip(selected = tab == 5, onClick = { tab = 5 }, label = { Text(stringResource(R.string.ops_tab_tail)) })
-            }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    ask?.let { a ->
+        val stop = a.action == OpsAction.STOP
+        AlertDialog(
+            onDismissRequest = { ask = null },
+            title = { Text(stringResource(if (stop) R.string.ops_confirm_stop_title else R.string.ops_confirm_restart_title, a.name)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(if (stop) R.string.ops_confirm_stop_text else R.string.ops_confirm_restart_text))
+                    if (a.lifeline) Text(stringResource(R.string.ops_confirm_lifeline), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { ask = null; run(a) }) {
+                    Text(stringResource(a.action.label), color = if (stop || a.lifeline) MaterialTheme.colorScheme.error else Color.Unspecified)
+                }
+            },
+            dismissButton = { TextButton(onClick = { ask = null }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+}
 
-            when (tab) {
-                0 -> {
-                    val s = snapshot
-                    if (loading && s == null) CircularProgressIndicator()
-                    else if (s == null || !s.portsAvailable) Text(stringResource(R.string.ops_ports_unavailable), style = MaterialTheme.typography.bodySmall)
-                    else if (s.ports.isEmpty()) Text(stringResource(R.string.ops_ports_empty), style = MaterialTheme.typography.bodySmall)
-                    else {
-                        OutlinedTextField(portQuery, { portQuery = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.ops_ports_search)) })
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Checkbox(portLocalOnly, { portLocalOnly = it })
-                            Text(stringResource(R.string.ops_ports_local_only), style = MaterialTheme.typography.bodySmall)
-                        }
-                        val filtered = s.ports.filter { p ->
-                            (!portLocalOnly || p.localOnly) &&
-                                (portQuery.isBlank() ||
-                                    p.port.toString().contains(portQuery, true) ||
-                                    p.process.contains(portQuery, true) ||
-                                    p.address.contains(portQuery, true) ||
-                                    p.proto.contains(portQuery, true))
-                        }
-                        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(filtered) { p ->
-                                val isTcp = p.proto.startsWith("tcp", ignoreCase = true)
-                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
-                                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(":${p.port} · ${p.proto} · ${if (p.localOnly) stringResource(R.string.ops_ports_local_badge) else stringResource(R.string.ops_ports_exposed_badge)}", style = MaterialTheme.typography.titleSmall)
-                                            val proc = listOfNotNull(
-                                                "${p.address}:${p.port}",
-                                                p.process.takeIf { it.isNotBlank() },
-                                                p.pid?.let { "PID $it" },
-                                            ).joinToString(" · ")
-                                            Text(proc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        if (isTcp && onOpenTunnels != null) {
-                                            OutlinedButton(onClick = { onDismiss(); onOpenTunnels() }) {
-                                                Text(stringResource(R.string.ops_ports_tunnel))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                1 -> {
-                    val s = snapshot
-                    if (loading && s == null) CircularProgressIndicator()
-                    else if (s == null || !s.dockerAvailable) Text(stringResource(R.string.ops_docker_unavailable), style = MaterialTheme.typography.bodySmall)
-                    else if (s.containers.isEmpty()) Text(stringResource(R.string.ops_docker_empty), style = MaterialTheme.typography.bodySmall)
-                    else LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(s.containers, key = { it.id }) { c ->
-                            val running = c.state == "running"
-                            Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
-                                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${c.name} (${c.state})", style = MaterialTheme.typography.titleSmall)
-                                    Text("${c.image} · ${c.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        val act = if (running) "restart" else "start"
-                                        OutlinedButton(onClick = { scope.launch { runCatching { api.dockerAction(hostId, c.id, act) }; reload() } }) {
-                                            Text(stringResource(if (running) R.string.ops_action_restart else R.string.ops_action_start))
-                                        }
-                                        if (running) {
-                                            OutlinedButton(onClick = { scope.launch { runCatching { api.dockerAction(hostId, c.id, "stop") }; reload() } }) {
-                                                Text(stringResource(R.string.ops_action_stop))
-                                            }
-                                        }
-                                        TextButton(onClick = {
-                                            scope.launch {
-                                                runCatching { api.dockerLogs(hostId, c.id, 200) }
-                                                    .onSuccess { logText = it }
-                                                    .onFailure { error = it.message }
-                                            }
-                                        }) { Text(stringResource(R.string.ops_logs_short)) }
-                                        if (running) {
-                                            Button(onClick = {
-                                                onExecCommand("${s.dockerRuntime} exec -it ${c.name} sh\r")
-                                                onDismiss()
-                                            }) { Text(stringResource(R.string.ops_docker_shell)) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    val s = snapshot
-                    if (loading && s == null) CircularProgressIndicator()
-                    else if (s == null || !s.systemdAvailable) Text(stringResource(R.string.ops_systemd_unavailable), style = MaterialTheme.typography.bodySmall)
-                    else {
-                        OutlinedTextField(sdQuery, { sdQuery = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.ops_systemd_search)) })
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Checkbox(sdFailedOnly, { sdFailedOnly = it })
-                            Text(stringResource(R.string.ops_systemd_failed_only), style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.size(8.dp))
-                            Checkbox(sdSudo, { sdSudo = it })
-                            Text("sudo", style = MaterialTheme.typography.bodySmall)
-                        }
-                        val filtered = s.units.filter {
-                            (!sdFailedOnly || it.activeState == "failed") &&
-                                (sdQuery.isBlank() || it.name.contains(sdQuery, true) || it.description.contains(sdQuery, true))
-                        }.take(50)
-                        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(filtered, key = { it.name }) { u ->
-                                val active = u.activeState == "active"
-                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${u.name} (${u.activeState})", style = MaterialTheme.typography.titleSmall)
-                                        if (u.description.isNotBlank()) Text(u.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            OutlinedButton(onClick = { scope.launch { runCatching { api.systemdAction(hostId, u.name, "restart", sdSudo) }; reload() } }) {
-                                                Text(stringResource(R.string.ops_action_restart))
-                                            }
-                                            OutlinedButton(onClick = { scope.launch { runCatching { api.systemdAction(hostId, u.name, if (active) "stop" else "start", sdSudo) }; reload() } }) {
-                                                Text(stringResource(if (active) R.string.ops_action_stop else R.string.ops_action_start))
-                                            }
-                                            TextButton(onClick = {
-                                                scope.launch {
-                                                    runCatching { api.systemdLogs(hostId, u.name, 200) }
-                                                        .onSuccess { logText = it }
-                                                        .onFailure { error = it.message }
-                                                }
-                                            }) { Text(stringResource(R.string.ops_logs_short)) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                3 -> {
-                    val s = snapshot
-                    if (loading && s == null) CircularProgressIndicator()
-                    else if (s == null || !s.firewallAvailable) Text(stringResource(R.string.ops_firewall_unavailable), style = MaterialTheme.typography.bodySmall)
-                    else {
-                        Text("${s.firewallBackend ?: "firewall"} · ${s.firewallStatus.ifBlank { if (s.firewallActive) "active" else "inactive" }}", style = MaterialTheme.typography.titleSmall)
-                        if (s.firewallRules.isEmpty()) Text(stringResource(R.string.ops_firewall_empty), style = MaterialTheme.typography.bodySmall)
-                        else LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(s.firewallRules) { r ->
-                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text("${r.target} · ${r.action}", style = MaterialTheme.typography.titleSmall)
-                                        if (r.source.isNotBlank()) Text(r.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                4 -> {
-                    val s = snapshot
-                    if (loading && s == null) CircularProgressIndicator()
-                    else if (s == null || s.cronJobs.isEmpty()) Text(stringResource(R.string.ops_cron_empty), style = MaterialTheme.typography.bodySmall)
-                    else {
-                        OutlinedTextField(cronQuery, { cronQuery = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.ops_cron_search)) })
-                        val filtered = s.cronJobs.filter { j ->
-                            cronQuery.isBlank() ||
-                                j.command.contains(cronQuery, true) ||
-                                j.schedule.contains(cronQuery, true) ||
-                                j.human.contains(cronQuery, true) ||
-                                j.source.contains(cronQuery, true)
-                        }
-                        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(filtered) { j ->
-                                Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text("${j.human} · ${j.source}", style = MaterialTheme.typography.titleSmall)
-                                        Text("${j.schedule}  ${j.command}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                else -> {
-                    OutlinedTextField(tailPath, { tailPath = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Path") })
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            scope.launch {
-                                runCatching { api.tailFile(hostId, tailPath.trim(), 200) }
-                                    .onSuccess { logText = it }
-                                    .onFailure { error = it.message }
-                            }
-                        }) { Text(stringResource(R.string.ops_tail_load)) }
-                        Checkbox(tailFollow, { tailFollow = it })
-                        Text(stringResource(R.string.ops_tail_follow), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+@Composable
+private fun NoticeLine(notice: OpsNotice, onClose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp), RoundedCornerShape(10.dp),
+        color = if (notice.error) colors.errorContainer else colors.secondaryContainer,
+    ) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                notice.text.asString(), Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+                maxLines = 6, overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.common_close), Modifier.size(18.dp)) }
+        }
+    }
+}
 
-            logText?.let { raw ->
-                OutlinedTextField(logFilter, { logFilter = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.ops_logs_filter)) })
-                val shown = remember(raw, logFilter) {
-                    if (logFilter.isBlank()) raw else raw.lines().filter { it.contains(logFilter, true) }.joinToString("\n")
-                }
+// ----- Lists -----
+
+@Composable
+private fun OpsList(modifier: Modifier, content: LazyListScope.() -> Unit) {
+    LazyColumn(
+        modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
+    )
+}
+
+private fun LazyListScope.message(text: String) = item {
+    Text(
+        text, Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 4.dp),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SearchBox(value: String, @StringRes hint: Int, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value, onChange, modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(hint)) },
+        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        trailingIcon = if (value.isEmpty()) null else ({
+            IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, stringResource(R.string.common_close)) }
+        }),
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        textStyle = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OpsCard(
+    title: String,
+    badge: Pair<String, Color>? = null,
+    details: List<String> = emptyList(),
+    command: String? = null,
+    actions: (@Composable () -> Unit)? = null,
+) {
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = if (actions == null) 10.dp else 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                badge?.let { (text, color) -> Pill(text, color) }
+            }
+            details.filter { it.isNotBlank() }.forEach {
                 Text(
-                    shown,
-                    Modifier.fillMaxWidth().heightIn(max = 220.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
-                        .verticalScroll(rememberScrollState()).padding(8.dp),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+                    it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            command?.let {
+                Text(
+                    it, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                    maxLines = 4, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (actions != null) FlowRow { actions() }
+        }
+    }
+}
+
+@Composable
+private fun CardAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 10.dp)) { Text(text) }
+}
+
+@Composable
+private fun PortList(ports: PortsSummary, modifier: Modifier, onTunnel: ((ListeningPort) -> Unit)?) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var localOnly by rememberSaveable { mutableStateOf(false) }
+    val shown = remember(ports, query, localOnly) {
+        val q = query.trim()
+        ports.ports.filter { p ->
+            (!localOnly || p.localOnly) &&
+                (q.isEmpty() || listOf(p.port.toString(), p.process, p.address, p.proto).any { it.contains(q, true) })
+        }
+    }
+    val unavailable = ports.error ?: stringResource(R.string.ops_ports_unavailable)
+    val empty = stringResource(R.string.ops_ports_empty)
+    val only = stringResource(R.string.ops_ports_local_badge)
+    val every = stringResource(R.string.ops_ports_exposed_badge)
+    OpsList(modifier) {
+        if (!ports.available) return@OpsList message(unavailable)
+        item {
+            Column {
+                SearchBox(query, R.string.ops_ports_search) { query = it }
+                FilterChip(localOnly, { localOnly = !localOnly }, { Text(stringResource(R.string.ops_ports_local_only)) })
+            }
+        }
+        if (shown.isEmpty()) message(empty)
+        items(shown) { p ->
+            val badge = if (p.localOnly) only to Brand.Green else if (OpsRules.isWildcard(p.address)) every to Brand.Amber else null
+            OpsCard(
+                "${p.port} · ${p.process.ifBlank { p.proto }}", badge,
+                listOf(listOfNotNull("${p.address}:${p.port}", p.proto, p.pid?.let { "PID $it" }).joinToString(" · ")),
+                actions = if (onTunnel == null || !p.proto.startsWith("tcp", true)) null else ({
+                    CardAction(stringResource(R.string.ops_ports_tunnel)) { onTunnel(p) }
+                }),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContainerList(
+    docker: DockerSummary,
+    modifier: Modifier,
+    busy: Set<String>,
+    onType: ((String) -> Unit)?,
+    onLogs: (DockerContainer) -> Unit,
+    onAction: (DockerContainer, OpsAction) -> Unit,
+) {
+    val unavailable = docker.error ?: stringResource(R.string.ops_docker_unavailable)
+    val empty = docker.error ?: stringResource(R.string.ops_docker_empty)
+    val sudo = stringResource(R.string.ops_docker_sudo)
+    OpsList(modifier) {
+        if (!docker.available) return@OpsList message(unavailable)
+        if (docker.sudo) message(sudo)
+        if (docker.containers.isEmpty()) message(empty)
+        items(docker.containers, key = { it.id }) { c ->
+            val running = c.state == "running"
+            val paused = c.state == "paused"
+            val free = "d:${c.id}" !in busy
+            val color = when {
+                running -> Brand.Green
+                paused || c.state == "restarting" -> Brand.Amber
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            OpsCard(c.name.ifBlank { c.id.take(12) }, c.state to color, listOf(c.image, c.status, c.ports)) {
+                if (paused) CardAction(stringResource(R.string.ops_action_unpause), free) { onAction(c, OpsAction.UNPAUSE) }
+                if (!running && !paused) CardAction(stringResource(R.string.ops_action_start), free) { onAction(c, OpsAction.START) }
+                if (running) CardAction(stringResource(R.string.ops_action_restart), free) { onAction(c, OpsAction.RESTART) }
+                if (running || paused) CardAction(stringResource(R.string.ops_action_stop), free) { onAction(c, OpsAction.STOP) }
+                CardAction(stringResource(R.string.ops_logs_short)) { onLogs(c) }
+                if (running && onType != null) {
+                    CardAction(stringResource(R.string.ops_docker_shell)) { onType(OpsRules.containerShell(docker, c.name.ifBlank { c.id })) }
+                }
+                if (!free) Busy()
             }
         }
     }
 }
 
-/**
- * Bottom sheet for Cloud & Proxmox VE host sync (Hetzner, DigitalOcean, Proxmox, Vultr).
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CloudSyncSheet(
-    handle: AccountHandle,
-    onSynced: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val api = remember(handle) { HostOpsApi(handle) }
-    val scope = rememberCoroutineScope()
-    var list by remember { mutableStateOf<List<CloudIntegrationInfo>>(emptyList()) }
-    var provider by remember { mutableStateOf("hetzner") }
-    var name by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
-    var endpoint by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf<String?>(null) }
+private fun Busy() {
+    Box(Modifier.padding(horizontal = 8.dp, vertical = 14.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
+}
 
-    fun reload() {
-        scope.launch {
-            runCatching { api.listCloudIntegrations() }
-                .onSuccess { list = it }
-                .onFailure { status = it.message }
+@Composable
+private fun UnitList(
+    systemd: SystemdSummary,
+    modifier: Modifier,
+    busy: Set<String>,
+    onLogs: (SystemdUnit) -> Unit,
+    onAction: (SystemdUnit, OpsAction, sudo: Boolean) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var failedOnly by rememberSaveable { mutableStateOf(false) }
+    var sudo by rememberSaveable { mutableStateOf(false) }
+    var limit by remember(query, failedOnly) { mutableIntStateOf(OpsRules.UNITS_PAGE) }
+    val shown = remember(systemd, query, failedOnly) { OpsRules.filterUnits(systemd.units, query, failedOnly) }
+    val unavailable = systemd.error ?: stringResource(R.string.ops_systemd_unavailable)
+    val empty = stringResource(R.string.ops_systemd_empty)
+    OpsList(modifier) {
+        if (!systemd.available) return@OpsList message(unavailable)
+        item {
+            Column {
+                SearchBox(query, R.string.ops_systemd_search) { query = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(failedOnly, { failedOnly = !failedOnly }, { Text(stringResource(R.string.ops_systemd_failed_only)) })
+                    FilterChip(sudo, { sudo = !sudo }, { Text(stringResource(R.string.ops_systemd_sudo)) })
+                }
+            }
+        }
+        if (shown.isEmpty()) message(empty)
+        items(shown.take(limit), key = { it.name }) { u ->
+            val active = OpsRules.isActive(u)
+            val free = "s:${u.name}" !in busy
+            val color = when {
+                u.activeState == "failed" -> MaterialTheme.colorScheme.error
+                active -> Brand.Green
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            OpsCard(u.name, u.subState.ifBlank { u.activeState } to color, listOf(u.description)) {
+                if (active) {
+                    CardAction(stringResource(R.string.ops_action_restart), free) { onAction(u, OpsAction.RESTART, sudo) }
+                    CardAction(stringResource(R.string.ops_action_stop), free) { onAction(u, OpsAction.STOP, sudo) }
+                } else {
+                    CardAction(stringResource(R.string.ops_action_start), free) { onAction(u, OpsAction.START, sudo) }
+                }
+                CardAction(stringResource(R.string.ops_logs_short)) { onLogs(u) }
+                if (!free) Busy()
+            }
+        }
+        val rest = shown.size - limit
+        if (rest > 0) item {
+            TextButton(onClick = { limit += OpsRules.UNITS_PAGE * 4 }, Modifier.fillMaxWidth()) {
+                Text(pluralStringResource(R.plurals.ops_show_more, rest, rest))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirewallList(firewall: FirewallSummary, modifier: Modifier) {
+    val unavailable = firewall.error ?: stringResource(R.string.ops_firewall_unavailable)
+    val needsRoot = stringResource(R.string.ops_firewall_needs_root)
+    val empty = stringResource(R.string.ops_firewall_empty)
+    OpsList(modifier) {
+        if (firewall.needsRoot) return@OpsList message(needsRoot)
+        if (!firewall.available) return@OpsList message(unavailable)
+        item {
+            OpsCard(
+                firewall.backend.orEmpty(),
+                if (firewall.active) stringResource(R.string.ops_firewall_active) to Brand.Green
+                else stringResource(R.string.ops_firewall_inactive) to Brand.Amber,
+            )
+        }
+        if (firewall.rules.isEmpty()) message(empty)
+        items(firewall.rules) { r ->
+            val color = when (OpsRules.ruleAllows(r.action)) {
+                true -> Brand.Green
+                false -> MaterialTheme.colorScheme.error
+                null -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val from = if (r.source.isBlank()) emptyList() else listOf(stringResource(R.string.ops_firewall_from, r.source))
+            OpsCard(r.target, r.action.ifBlank { null }?.let { it to color }, from)
+        }
+    }
+}
+
+@Composable
+private fun CronList(cron: CronSummary, modifier: Modifier) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = remember(cron, query) {
+        val q = query.trim()
+        cron.jobs.filter { j -> q.isEmpty() || listOf(j.command, j.schedule, j.human, j.source).any { it.contains(q, true) } }
+    }
+    val empty = cron.error ?: stringResource(R.string.ops_cron_empty)
+    OpsList(modifier) {
+        if (cron.jobs.isEmpty()) return@OpsList message(empty)
+        item { SearchBox(query, R.string.ops_cron_search) { query = it } }
+        items(shown) { j ->
+            OpsCard(
+                j.human.ifBlank { j.schedule }, j.source to MaterialTheme.colorScheme.onSurfaceVariant,
+                listOfNotNull(
+                    j.schedule.takeIf { it != j.human },
+                    j.nextRun?.let { stringResource(R.string.ops_cron_next, it) },
+                    j.lastRun?.let { stringResource(R.string.ops_cron_last, it) },
+                ),
+                command = j.command,
+            )
+        }
+    }
+}
+
+// ----- Logs -----
+
+/** "Log file": the path of a file and its end, followed if asked. */
+@Composable
+private fun FileLog(api: HostOpsApi, file: String?, modifier: Modifier) {
+    var path by rememberSaveable { mutableStateOf(file ?: "/var/log/syslog") }
+    var opened by rememberSaveable { mutableStateOf(file) }
+    // Opened with the button, not while its path is being typed.
+    fun open() {
+        opened = path.trim().ifEmpty { null }
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                path, { path = it }, Modifier.weight(1f).testTag("log-path"), singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { open() }),
+            )
+            Button(onClick = { open() }, enabled = path.isNotBlank()) { Text(stringResource(R.string.ops_tail_load)) }
+        }
+        val target = opened
+        if (target == null) {
+            Text(
+                stringResource(R.string.ops_tail_hint), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LogView(api, LogTarget.File(target), Modifier.weight(1f), following = file != null)
+        }
+    }
+}
+
+/**
+ * The end of a log: its lines (filtered, copied), read again on demand or
+ * every few seconds while "Follow" is on and the app is on screen.
+ */
+@Composable
+private fun LogView(api: HostOpsApi, target: LogTarget, modifier: Modifier, following: Boolean = false, onBack: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val buffer = remember(api, target) { LogBuffer() }
+    var lines by remember(api, target) { mutableStateOf(emptyList<String>()) }
+    var error by remember(api, target) { mutableStateOf<UiText?>(null) }
+    var loaded by remember(api, target) { mutableStateOf(false) }
+    var follow by rememberSaveable(target.name) { mutableStateOf(following) }
+    var reads by remember(api, target) { mutableIntStateOf(0) }
+    var query by rememberSaveable(target.name) { mutableStateOf("") }
+
+    LaunchedEffect(api, target, follow, reads) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var failures = 0
+            while (true) {
+                attempt { api.read(target, buffer.offset) }.onSuccess {
+                    if (buffer.apply(it)) lines = buffer.lines
+                    error = it.error?.let { e -> UiText.Raw(e) }
+                    failures = 0
+                }.onFailure {
+                    error = it.toUiText(R.string.ops_load_failed)
+                    loaded = true
+                    if (OpsRules.isFinal(it)) return@repeatOnLifecycle
+                    failures++
+                }
+                loaded = true
+                if (!follow) return@repeatOnLifecycle
+                delay(if (failures == 0) OpsRules.FOLLOW_MS else OpsRules.pollDelayMs(failures))
+            }
         }
     }
 
-    LaunchedEffect(handle) { reload() }
+    val shown = remember(lines, query) { query.trim().let { q -> if (q.isEmpty()) lines else lines.filter { it.contains(q, true) } } }
+    val list = rememberLazyListState()
+    // At the end, it stays at the end as lines arrive; scrolled up, it stays where you are reading.
+    var stick by remember(target) { mutableStateOf(true) }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { moving -> if (!moving && lines.isNotEmpty()) stick = !list.canScrollForward } }
+    LaunchedEffect(shown) { if (stick && shown.isNotEmpty()) list.scrollToItem(shown.lastIndex) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.cloud_title), style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("hetzner" to "Hetzner", "digitalocean" to "DigitalOcean", "proxmox" to "Proxmox", "vultr" to "Vultr").forEach { (k, label) ->
-                    FilterChip(selected = provider == k, onClick = { provider = k }, label = { Text(label) })
-                }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (onBack != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back)) }
+                Text(target.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.cloud_name)) })
-            if (provider == "proxmox") {
-                OutlinedTextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.cloud_endpoint)) })
-            }
-            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.cloud_token)) })
-            Button(
+        }
+        SearchBox(query, R.string.ops_logs_filter, Modifier.padding(horizontal = 16.dp)) { query = it }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(follow, { follow = !follow }, { Text(stringResource(R.string.ops_tail_follow)) })
+            Box(Modifier.weight(1f))
+            IconButton(
                 onClick = {
-                    scope.launch {
-                        runCatching {
-                            api.createCloudIntegration(provider, name, token, endpoint.takeIf { provider == "proxmox" })
-                        }.onSuccess {
-                            name = ""; token = ""; endpoint = ""
-                            reload()
-                        }.onFailure { status = it.message }
-                    }
+                    val text = shown.joinToString("\n")
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(target.name, text))
                 },
-                enabled = name.isNotBlank() && token.isNotBlank(),
-            ) { Text(stringResource(R.string.cloud_add)) }
-            status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-            HorizontalDivider()
-            list.forEach { item ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${item.name} (${item.provider})", style = MaterialTheme.typography.titleSmall)
-                        Text("•••• ${item.hint} · ${item.lastCount} hosts", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                enabled = shown.isNotEmpty(),
+            ) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.ops_logs_copy)) }
+            IconButton(onClick = { reads++ }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.common_refresh)) }
+        }
+        error?.let {
+            Text(it.asString(), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(10.dp))) {
+            when {
+                !loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                shown.isEmpty() -> Text(
+                    stringResource(R.string.ops_logs_empty), Modifier.align(Alignment.Center),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(10.dp)) {
+                    items(shown.size) { i ->
+                        Text(shown[i], Modifier.fillMaxWidth(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
                     }
-                    AssistChip(onClick = {
-                        scope.launch {
-                            runCatching { api.syncCloudIntegration(item.id) }
-                                .onSuccess { r ->
-                                    status = "${r.discovered} hosts (+${r.created} / ~${r.updated})"
-                                    onSynced()
-                                    reload()
-                                }
-                                .onFailure { status = it.message }
-                        }
-                    }, label = { Text(stringResource(R.string.cloud_sync_now)) })
                 }
             }
         }

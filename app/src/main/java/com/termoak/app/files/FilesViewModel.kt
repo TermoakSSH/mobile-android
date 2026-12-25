@@ -99,6 +99,8 @@ data class UploadRequest(val files: List<Pair<Uri, String>>, val folder: String,
 class FilesViewModel(private val app: TermoakApp, private val sourceId: String) : ViewModel(), AuthHandler, HostKeyChangeHandler {
     private val source = FileSources.get(sourceId)
     val title: String = source?.title.orEmpty()
+    val hostId: String? = source?.hostId
+    val accountId: String? = source?.accountId
     private var fs: RemoteFs? = null
 
     private val _path = MutableStateFlow("")

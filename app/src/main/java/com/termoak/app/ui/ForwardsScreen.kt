@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.termoak.app.R
 import com.termoak.app.TermoakApp
+import com.termoak.app.data.ListeningPort
+import com.termoak.app.data.OpsRules
 import com.termoak.app.data.canWrite
 import com.termoak.app.data.isTelnet
 import com.termoak.app.data.uid
@@ -212,7 +214,13 @@ internal fun TunnelPrompts(app: TermoakApp) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HostTunnelsSheet(app: TermoakApp, host: SshHost, onDismiss: () -> Unit) {
+internal fun HostTunnelsSheet(
+    app: TermoakApp,
+    host: SshHost,
+    /** A listening port of the host: the tunnel to it is offered at once. */
+    port: ListeningPort? = null,
+    onDismiss: () -> Unit,
+) {
     val resources = LocalResources.current
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
@@ -223,7 +231,7 @@ internal fun HostTunnelsSheet(app: TermoakApp, host: SshHost, onDismiss: () -> U
     var list by remember { mutableStateOf(load()) }
     var editing by remember { mutableStateOf<PortForward?>(null) }
     var deleting by remember { mutableStateOf<PortForward?>(null) }
-    var startingAdHoc by remember { mutableStateOf(false) }
+    var startingAdHoc by remember { mutableStateOf(port != null) }
     val adHoc by app.tunnels.adHoc.collectAsState()
     val allStats by app.tunnels.stats.collectAsState()
     val running by app.tunnels.running.collectAsState()
@@ -299,7 +307,11 @@ internal fun HostTunnelsSheet(app: TermoakApp, host: SshHost, onDismiss: () -> U
         }
     }
     if (startingAdHoc) {
-        val blank = PortForward(id = "", label = "", hostId = host.id, kind = ForwardKind.LOCAL, destHost = "localhost")
+        val blank = PortForward(
+            id = "", label = port?.process.orEmpty(), hostId = host.id, kind = ForwardKind.LOCAL,
+            bindPort = port?.let { OpsRules.localPort(it.port).toUInt() } ?: 0u,
+            destHost = port?.let { OpsRules.tunnelDest(it.address) } ?: "localhost", destPort = port?.port?.toUInt(),
+        )
         ForwardDialog(blank, listOf(host), onDismiss = { startingAdHoc = false }, startOnly = true) { spec ->
             startingAdHoc = false
             app.tunnels.startAdHoc(host, spec)

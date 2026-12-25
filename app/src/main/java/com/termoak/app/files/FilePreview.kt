@@ -44,6 +44,9 @@ enum class PreviewKind {
             }
         }
 
+        /** A text file by its name, however big it is (a log to follow). */
+        fun isText(name: String): Boolean = of(name, null, 0) == TEXT
+
         /** Bytes that aren't text: a NUL in the first 8 KB. */
         fun looksBinary(start: ByteArray): Boolean = start.take(8192).any { it == 0.toByte() }
     }

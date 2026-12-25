@@ -47,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.Icon
@@ -78,11 +79,14 @@ import androidx.compose.ui.unit.dp
 import com.termoak.app.R
 import com.termoak.app.TermoakApp
 import com.termoak.app.asString
+import com.termoak.app.data.AiPick
 import com.termoak.app.data.CopilotChat
 import com.termoak.app.data.CopilotChipLabel
+import com.termoak.app.data.E2eeBook
 import com.termoak.app.data.Turn
 import com.termoak.app.term.LocalTerminal
 import com.termoak.app.term.TermSession
+import com.termoak.ffi.AiProfile
 import com.termoak.ffi.AiProviders
 import com.termoak.ffi.AiTaskStatus
 import com.termoak.ffi.ContextChipKind
@@ -193,16 +197,12 @@ fun CopilotPanel(
                 }
             }
             ContextChips(chat)
-            AiQuickModelBar(
-                providers = chat.providers,
-                providerKey = chat.providerKey,
-                model = chat.providerModel,
-                effort = chat.effort,
-                onChange = { k, m, e -> chat.selectProvider(k, m, e) },
-                onRetry = if (chat.taskId != null && !chat.active && chat.sending == null) {
-                    { chat.retry() }
-                } else null,
-            )
+            if (chat.canPick) {
+                AiQuickModelBar(
+                    chat.providers, chat.pick, E2eeBook.aiV2(chat.accountId),
+                    onRetry = if (chat.canRetry) ({ chat.retry() }) else null,
+                )
+            }
             CopilotInput(chat) { text -> app.copilot.send(session, hostLabel, text) }
         }
     }
@@ -318,6 +318,9 @@ private fun CopilotConversation(chat: CopilotChat, onAiSettings: () -> Unit, mod
                     val s = stringResource(id)
                     SuggestionChip(onClick = { chat.draft = s }, label = { Text(s) })
                 }
+            }
+            chat.providers?.profiles?.takeIf { it.isNotEmpty() }?.let { list ->
+                AiProfileChips(list, chat.profile) { p, prompt, prompts -> chat.chooseProfile(p, prompt, prompts) }
             }
             Text(stringResource(R.string.common_permissions), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
             PermissionModeSelector(chat.mode, { chat.changeMode(it) })
@@ -475,6 +478,54 @@ private fun CopilotInput(chat: CopilotChat, onSend: (String) -> Unit) {
     }
 }
 
+/** The reasoning efforts, with the default first. */
+@Composable
+internal fun aiEfforts(all: Boolean): List<Pair<String?, String>> = listOfNotNull(
+    null to stringResource(R.string.ai_effort_default),
+    "low" to stringResource(R.string.ai_effort_low),
+    "medium" to stringResource(R.string.ai_effort_medium),
+    "high" to stringResource(R.string.ai_effort_high),
+    if (all) "xhigh" to stringResource(R.string.ai_effort_xhigh) else null,
+    if (all) "max" to stringResource(R.string.ai_effort_max) else null,
+)
+
+/** Name, what it does and question of a profile (in the server's words if the app does not know it). */
+@Composable
+private fun profileTexts(p: AiProfile): Triple<String, String, String> {
+    val ids = when (p.id) {
+        "security_audit" -> Triple(R.string.ai_profile_security_audit, R.string.ai_profile_security_audit_text, R.string.ai_profile_security_audit_prompt)
+        "web_logs" -> Triple(R.string.ai_profile_web_logs, R.string.ai_profile_web_logs_text, R.string.ai_profile_web_logs_prompt)
+        "docker_diag" -> Triple(R.string.ai_profile_docker_diag, R.string.ai_profile_docker_diag_text, R.string.ai_profile_docker_diag_prompt)
+        "disk_cleanup" -> Triple(R.string.ai_profile_disk_cleanup, R.string.ai_profile_disk_cleanup_text, R.string.ai_profile_disk_cleanup_prompt)
+        "systemd_debug" -> Triple(R.string.ai_profile_systemd_debug, R.string.ai_profile_systemd_debug_text, R.string.ai_profile_systemd_debug_prompt)
+        else -> return Triple(p.label, p.description, p.starterPrompt)
+    }
+    return Triple(stringResource(ids.first), stringResource(ids.second), stringResource(ids.third))
+}
+
+/**
+ * Routine jobs to start a conversation with. [onChoose] gets the one chosen
+ * (`null`: it was left), its question and everyone's, to know whether the
+ * box still has one of them.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun AiProfileChips(profiles: List<AiProfile>, chosen: String?, onChoose: (AiProfile?, String, List<String>) -> Unit) {
+    val texts = profiles.map { it to profileTexts(it) }
+    val prompts = texts.map { it.second.third }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.ai_profiles), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            texts.forEach { (p, t) ->
+                FilterChip(p.id == chosen, { if (p.id == chosen) onChoose(null, "", prompts) else onChoose(p, t.third, prompts) }, { Text(t.first) })
+            }
+        }
+        texts.firstOrNull { it.first.id == chosen }?.let { (_, t) ->
+            Text(t.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 /**
  * Compact AI provider · model · effort picker bar shown right above the chat
  * input in Copilot and Task Detail so the user can switch AI on the fly.
@@ -483,12 +534,15 @@ private fun CopilotInput(chat: CopilotChat, onSend: (String) -> Unit) {
 @Composable
 internal fun AiQuickModelBar(
     providers: AiProviders?,
-    providerKey: String?,
-    model: String?,
-    effort: String?,
-    onChange: (providerKey: String?, model: String?, effort: String?) -> Unit,
+    pick: AiPick,
+    /** The server knows every effort (0.8). */
+    allEfforts: Boolean,
     onRetry: (() -> Unit)? = null,
 ) {
+    val providerKey = pick.provider
+    val model = pick.model
+    val effort = pick.effort
+    val onChange = pick::choose
     val available = remember(providers) {
         providers?.providers?.filter { !it.hidden && it.available }.orEmpty()
     }
@@ -580,12 +634,7 @@ internal fun AiQuickModelBar(
             }
         }
         // Effort chip
-        val efforts = listOf<Pair<String?, String>>(
-            null to stringResource(R.string.ai_effort_default),
-            "low" to stringResource(R.string.ai_effort_low),
-            "medium" to stringResource(R.string.ai_effort_medium),
-            "high" to stringResource(R.string.ai_effort_high),
-        )
+        val efforts = aiEfforts(allEfforts)
         Box {
             TextButton(onClick = { effortOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                 val effLabel = efforts.firstOrNull { it.first == effort }?.second ?: stringResource(R.string.ai_effort_default)
