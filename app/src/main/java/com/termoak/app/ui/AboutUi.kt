@@ -39,6 +39,7 @@ private val Components = listOf(
     Component("Jetpack Compose, AndroidX", "Apache 2.0", "https://developer.android.com/jetpack/androidx"),
     Component("Kotlin, kotlinx.coroutines", "Apache 2.0", "https://github.com/Kotlin/kotlinx.coroutines"),
     Component("JNA", "Apache 2.0 / LGPL 2.1", "https://github.com/java-native-access/jna"),
+    Component("usb-serial-for-android", "MIT", "https://github.com/mik3y/usb-serial-for-android", "licenses/usb-serial-for-android.txt"),
     Component("Simple Icons", "CC0 1.0", "https://simpleicons.org"),
     Component("Lucide", "ISC", "https://lucide.dev"),
     Component("JetBrains Mono", "SIL OFL 1.1", "https://github.com/JetBrains/JetBrainsMono", "fonts/OFL-jetbrainsmono.txt"),

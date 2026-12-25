@@ -100,6 +100,7 @@ fun TeamSecurityScreen(app: TermoakApp, nav: NavHostController, accountId: Strin
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             if (!manage) FormHint(stringResource(R.string.team_security_read_only))
             CaPanel(app, accountId, teamId, teamName)
+            if (AccessBook.hostCa(accountId)) HostCaPanel(app, accountId, teamId, teamName)
             val p = policy
             when {
                 error != null -> FormNote(error ?: "")
@@ -329,6 +330,7 @@ fun CertificatesScreen(app: TermoakApp, nav: NavHostController, preferred: Strin
             }
             androidx.compose.runtime.key(id) {
                 CaPanel(app, id, null, null)
+                if (AccessBook.hostCa(id)) HostCaPanel(app, id, null, null)
                 MyCertificates(app, id)
             }
         }

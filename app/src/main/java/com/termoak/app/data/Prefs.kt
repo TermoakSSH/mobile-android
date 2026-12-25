@@ -156,6 +156,11 @@ class Prefs(context: Context) {
         get() = sp.getString("quick_panel_tab", null) ?: "teclas"
         set(v) = sp.edit { putString("quick_panel_tab", v) }
 
+    /** The speed of the last serial port opened (baud). */
+    var serialBaud: Int
+        get() = sp.getInt("serial_baud", 115_200)
+        set(v) = sp.edit { putInt("serial_baud", v) }
+
     private val _telnetAutoLogin = MutableStateFlow(sp.getBoolean("telnet_auto_login", true))
     /** The host's username and password answer the first login prompts of a Telnet host (the desktop's setting). */
     val telnetAutoLogin: StateFlow<Boolean> = _telnetAutoLogin

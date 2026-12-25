@@ -33,6 +33,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.termoak.app.data.AccessBook
 import com.termoak.app.data.AccessRules
+import com.termoak.app.data.HostCa
+import com.termoak.app.data.HostCert
+import com.termoak.app.data.HostCertInfo
+import com.termoak.app.data.SignedHost
 import com.termoak.ffi.AccessMode
 import com.termoak.ffi.AccessPolicyInfo
 import com.termoak.ffi.AccessRequestInfo
@@ -222,6 +226,35 @@ class AccessScreenshotTest(private val lang: String, private val dark: Boolean) 
             CaPanelContent(ca.copy(ca = null, previous = emptyList()), null, personal = true, busy = false, onCreate = {}, onRotate = {}, onDisable = {}, onCertificates = {}, onRevokeKey = {}) { _, _, _ -> "" }
         }
         save("personal-ca-create")
+    }
+
+    @Test
+    fun hostCertificates() {
+        val ca = HostCa(
+            "ssh-ed25519", "SHA256:4kqkZ0Zr3o5r1n0dJ0gq2V9m1mWcQ7h9C3kq1xk0a1b", now - 86_400_000, listOf("SHA256:old" to now + 86_400_000),
+            listOf("@cert-authority * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample hosts Ops"), 3, canManage = true,
+        )
+        val cert = HostCert(12, "h1", listOf("web1.example.com", "web1"), "SHA256:Qm1hY2hpbmVrZXlmaW5nZXJwcmludA", now + 20 * 86_400_000L, now, false)
+        show { HostCaContent(ca, null, busy = false, onCreate = {}, onRotate = {}, onDisable = {}, onCertificates = {}, onRevokeKey = {}) }
+        save("host-ca")
+        show(scroll = false) {
+            HostCertificateForm("web1", "web1.example.com", HostCertInfo(true, true, cert), null, null, busy = false, inline = true, onDismiss = {}) { _, _, _, _ -> }
+        }
+        save("host-certificate")
+        show(scroll = false) {
+            HostCertificateForm(
+                "web1", "web1.example.com", HostCertInfo(true, true, null), SignedHost(cert, "#!/bin/sh\nset -eu\n", false, "sudo: a password is required"), null,
+                busy = false, inline = true, onDismiss = {},
+            ) { _, _, _, _ -> }
+        }
+        save("host-certificate-script")
+        show {
+            AccessPolicyForm(
+                AccessPolicyInfo(mode = AccessMode.APPROVAL, approvers = listOf("u1", "u2"), maxMinutes = 60u, approvalsNeeded = 2u),
+                listOf(Approver("u1", "Oihana"), Approver("u2", "Ana")), saving = false, hasOwn = true, several = true, onSave = {}, onRemove = {},
+            )
+        }
+        save("access-policy-several")
     }
 
     @Test

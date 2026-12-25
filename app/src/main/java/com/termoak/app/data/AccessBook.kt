@@ -52,6 +52,8 @@ object AccessBook {
     @Volatile var now: () -> Long = { System.currentTimeMillis() }
 
     private val supported = mutableStateMapOf<String, Boolean>()
+    /** What the server has besides (`host_ca`, `multi_approval`: 0.8). */
+    private val extras = mutableStateMapOf<String, Set<String>>()
     private val approvals = mutableStateMapOf<String, List<AccessRequestInfo>>()
     private val mine = mutableStateMapOf<String, List<AccessRequestInfo>>()
     private val loaded = mutableStateMapOf<String, Boolean>()
@@ -79,10 +81,22 @@ object AccessBook {
         JSONObject(infoJson).optJSONObject("features")?.optJSONObject("teams_security") != null
     }.getOrDefault(false)
 
+    /** The parts of teams security that are on in `/info` (`host_ca`, `multi_approval`…). */
+    fun extrasOf(infoJson: String): Set<String> = runCatching {
+        val o = JSONObject(infoJson).optJSONObject("features")?.optJSONObject("teams_security") ?: return emptySet()
+        o.keys().asSequence().filter { o.opt(it) == true }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** The server has an authority for hosts (0.8). */
+    fun hostCa(accountId: String?): Boolean = accountId != null && "host_ca" in extras[accountId].orEmpty()
+
+    /** The server can ask for the approval of several people (0.8). */
+    fun multiApproval(accountId: String?): Boolean = accountId != null && "multi_approval" in extras[accountId].orEmpty()
+
     /** Reads `/info` of the account's server; then its requests and 2FA state. Keeps the last answer when it fails. */
     suspend fun start(accountId: String) {
         val api = apiOf(accountId) ?: return
-        runCatching { api.info() }.onSuccess { supported[accountId] = hasFeature(it) }
+        runCatching { api.info() }.onSuccess { supported[accountId] = hasFeature(it); extras[accountId] = extrasOf(it) }
         if (supported(accountId)) {
             refresh(accountId)
             refresh2fa(accountId)
@@ -96,6 +110,7 @@ object AccessBook {
     /** Signed out: forget it. */
     fun forget(accountId: String) {
         supported.remove(accountId)
+        extras.remove(accountId)
         approvals.remove(accountId)
         mine.remove(accountId)
         loaded.remove(accountId)
@@ -223,6 +238,6 @@ object AccessBook {
 
     /** Tests: everything forgotten. */
     fun clear() {
-        supported.clear(); approvals.clear(); mine.clear(); loaded.clear(); hosts.clear(); hostAt.clear(); twoFa.clear(); revision.clear()
+        supported.clear(); extras.clear(); approvals.clear(); mine.clear(); loaded.clear(); hosts.clear(); hostAt.clear(); twoFa.clear(); revision.clear()
     }
 }

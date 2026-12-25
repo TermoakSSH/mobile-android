@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.termoak.app.R
 import com.termoak.app.TermoakApp
+import com.termoak.app.data.AccessBook
 import com.termoak.app.data.AccessRules
 import com.termoak.app.data.AccessTexts
 import com.termoak.app.data.shownEmail
@@ -163,6 +164,7 @@ fun AccessPolicyScreen(app: TermoakApp, nav: NavHostController, accountId: Strin
                         .mapNotNull { m -> m.userId?.let { Approver(it, m.name.ifBlank { m.email?.let(::shownEmail) ?: it }) } }
                         .distinctBy { it.userId }
                     AccessPolicyForm(own?.policy ?: inherited?.policy?.copy(approvers = emptyList()) ?: AccessPolicyInfo(mode = AccessMode.APPROVAL), approvers, saving, hasOwn = own != null,
+                        several = AccessBook.multiApproval(accountId),
                         onSave = { p ->
                             scope.launch {
                                 saving = true
@@ -206,6 +208,7 @@ fun AccessPolicyForm(
     approvers: List<Approver>,
     saving: Boolean,
     hasOwn: Boolean,
+    several: Boolean = false,
     onSave: (AccessPolicyInfo) -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -213,6 +216,7 @@ fun AccessPolicyForm(
     var chosen by remember(initial) { mutableStateOf(initial.approvers.toSet()) }
     var max by remember(initial) { mutableStateOf(initial.maxMinutes.toString()) }
     var ttl by remember(initial) { mutableStateOf(initial.requestTtlMinutes.toString()) }
+    var needed by remember(initial) { mutableStateOf((initial.approvalsNeeded ?: 1u).toString()) }
     var self by remember(initial) { mutableStateOf(initial.allowSelfApproval) }
     var managers by remember(initial) { mutableStateOf(initial.requireForManagers) }
     var record by remember(initial) { mutableStateOf(initial.recordSessions) }
@@ -224,6 +228,7 @@ fun AccessPolicyForm(
     var force by remember(initial) { mutableStateOf(initial.forceCommand.orEmpty()) }
     val maxOk = AccessRules.minutes(max, 1..10080)
     val ttlOk = AccessRules.minutes(ttl, 5..10080)
+    val neededWrong = if (several && mode == AccessMode.APPROVAL) AccessRules.neededProblem(needed, approvers.count { it.userId in chosen }) else null
     val certTtlOk = certTtl.isBlank() || AccessRules.minutes(certTtl, 1..1440) != null
     val res = LocalResources.current
     FormSection(stringResource(R.string.access_policy_mode_label)) {
@@ -258,6 +263,15 @@ fun AccessPolicyForm(
                 if (chosen.isEmpty()) stringResource(R.string.access_policy_approvers_hint)
                 else pluralStringResource(R.plurals.access_policy_approvers_count, chosen.size, chosen.size),
             )
+            if (several) {
+                FormField(stringResource(R.string.access_policy_needed), needed, { needed = it.filter(Char::isDigit).take(2) }, keyboard = KeyboardType.Number,
+                    error = when (neededWrong) {
+                        AccessRules.NeededProblem.NUMBER -> stringResource(R.string.access_policy_error_needed)
+                        AccessRules.NeededProblem.FEW_APPROVERS -> stringResource(R.string.access_policy_error_few_approvers)
+                        null -> null
+                    })
+                FormHint(stringResource(R.string.access_policy_needed_hint))
+            }
             approvers.forEach { a ->
                 ListItem(
                     modifier = Modifier.clickable { chosen = if (a.userId in chosen) chosen - a.userId else chosen + a.userId },
@@ -280,7 +294,7 @@ fun AccessPolicyForm(
             placeholder = stringResource(R.string.cert_fields_force_command_placeholder))
         FormHint(stringResource(R.string.cert_fields_force_command_hint))
     }
-    val ok = (mode == AccessMode.DIRECT || (maxOk != null && ttlOk != null)) && certTtlOk
+    val ok = (mode == AccessMode.DIRECT || (maxOk != null && ttlOk != null && neededWrong == null)) && certTtlOk
     Button(
         onClick = {
             onSave(
@@ -297,6 +311,8 @@ fun AccessPolicyForm(
                     sourceAddress = source.trim().ifEmpty { null },
                     forceCommand = force.trim().ifEmpty { null },
                     recordSessions = record,
+                    // Left out: the server keeps the number it has.
+                    approvalsNeeded = if (several && mode == AccessMode.APPROVAL) needed.trim().toUIntOrNull() else null,
                 ),
             )
         },

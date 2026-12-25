@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Serial ports over USB (0.8). -->
+<resources>
+    <string name="serial_title">Serial port (USB)</string>
+    <string name="serial_hint">The console of a router or a board, with a USB cable</string>
+    <string name="serial_none">No serial port detected</string>
+    <string name="serial_none_hint">Connect a USB-serial adapter, or a board or router with USB, to the phone (with USB-C or an OTG adapter). It appears here by itself.</string>
+    <string name="serial_speed">Speed</string>
+    <string name="serial_baud">%1$d baud</string>
+    <string name="serial_line_settings">8 data bits, no parity and 1 stop bit (8N1), no flow control.</string>
+    <string name="serial_open">Open</string>
+    <string name="serial_banner">Serial port connected: %1$s</string>
+    <string name="serial_opening">Opening %1$s at %2$d baud…</string>
+    <string name="serial_not_found">The serial adapter is not connected</string>
+    <string name="serial_no_permission">Android did not give Termoak permission to use the adapter</string>
+    <string name="serial_busy">Another app is using the adapter</string>
+    <string name="serial_speed_unsupported">The adapter does not support %1$d baud</string>
+    <string name="serial_open_failed">Could not open the serial port: %1$s</string>
+    <string name="serial_unplugged">The USB cable was disconnected</string>
+    <string name="serial_lost">The serial port was lost: %1$s</string>
+    <string name="sessions_connected_serial">Connected · serial port</string>
+    <string name="term_serial_port">Serial port</string>
+</resources>

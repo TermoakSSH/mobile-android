@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Host certificates and approvals by several people: the same texts as the desktop app. -->
+<resources>
+    <plurals name="access_approve_several">
+        <item quantity="one">Deben aprobarla varias personas: después de ti falta %1$d más.</item>
+        <item quantity="many">Deben aprobarla varias personas: después de ti faltan %1$d más.</item>
+        <item quantity="other">Deben aprobarla varias personas: después de ti faltan %1$d más.</item>
+    </plurals>
+    <plurals name="host_ca_sign_years">
+        <item quantity="one">%1$d año</item>
+        <item quantity="many">%1$d años</item>
+        <item quantity="other">%1$d años</item>
+    </plurals>
+    <plurals name="host_ca_signed">
+        <item quantity="one">%1$d certificado válido</item>
+        <item quantity="many">%1$d certificados válidos</item>
+        <item quantity="other">%1$d certificados válidos</item>
+    </plurals>
+    <string name="access_approvals">%1$d de %2$d aprobaciones</string>
+    <string name="access_approve_last">La tuya es la última aprobación que falta: la ventana se abre ahora, con el menor tiempo que alguien haya dado.</string>
+    <string name="access_approved_part">Aprobada: faltan las demás personas</string>
+    <string name="access_notice_updated">Tu solicitud para %1$s tiene %2$d de %3$d aprobaciones</string>
+    <string name="access_policy_error_few_approvers">Hay menos aprobadores que personas que deben aprobar</string>
+    <string name="access_policy_error_needed">Las personas que deben aprobar tienen que ser un número del 1 al 10</string>
+    <string name="access_policy_needed">Personas que deben aprobar</string>
+    <string name="access_policy_needed_hint">De 1 a 10. Con más de una, la ventana se abre con la última aprobación; una sola denegación cierra la solicitud.</string>
+    <string name="audit_action_host_ca_create">Autoridad de hosts creada</string>
+    <string name="audit_action_host_ca_disable">Autoridad de hosts desactivada</string>
+    <string name="audit_action_host_ca_rotate">Autoridad de hosts rotada</string>
+    <string name="audit_action_host_cert_issue">Certificado de host firmado</string>
+    <string name="audit_action_host_cert_revoke">Certificado de host revocado</string>
+    <string name="error_access_already_approved">Ya has aprobado esta solicitud: faltan las demás personas</string>
+    <string name="error_access_not_enough_approvers">No hay bastantes personas que puedan aprobar: añade aprobadores o pide menos</string>
+    <string name="error_host_certificate_revoked">el certificado o la clave de este host se ha revocado: no confíes en él hasta que quien lo gestiona explique por qué</string>
+    <string name="error_host_key_unreadable">No se ha podido leer ninguna clave pública en /etc/ssh del host: pégala tú</string>
+    <string name="host_ca_cert_none">Este host todavía no tiene certificado.</string>
+    <string name="host_ca_cert_soon">Renuévalo: termina el %1$s</string>
+    <string name="host_ca_certs_empty">Aún no se ha firmado ningún host.</string>
+    <string name="host_ca_certs_title">Certificados de host</string>
+    <string name="host_ca_copied_known_hosts">Línea de known_hosts copiada</string>
+    <string name="host_ca_create">Crear autoridad de hosts</string>
+    <string name="host_ca_created">Autoridad de hosts creada: ahora firma tus hosts desde su menú</string>
+    <string name="host_ca_disable_message">Las apps dejan de confiar en sus certificados ahora: cada host vuelve a comprobarse por su clave conocida y los desconocidos preguntan. En los hosts no cambia nada.</string>
+    <string name="host_ca_disable_title">Desactivar la autoridad de certificación de hosts</string>
+    <string name="host_ca_disabled">Autoridad de hosts desactivada</string>
+    <string name="host_ca_hint">Responde por tus hosts: las apps confían en un host firmado sin preguntar por su clave, también después de reinstalarlo.</string>
+    <string name="host_ca_how">Firma un host desde su menú, con «Certificado de host…».</string>
+    <string name="host_ca_known_hosts">Para otros clientes SSH (known_hosts)</string>
+    <string name="host_ca_known_hosts_hint">Las apps de Termoak no necesitan nada. En OpenSSH, cambia * por los nombres de tus hosts.</string>
+    <string name="host_ca_menu">Certificado de host…</string>
+    <string name="host_ca_none">Todavía no hay autoridad de certificación de hosts. Con una, nadie tiene que aceptar otra vez una clave de host desconocida, y una clave cambiada solo pasa si está firmada.</string>
+    <string name="host_ca_retiring">La autoridad anterior %1$s sigue siendo de confianza hasta el %2$s: vuelve a firmar sus hosts antes</string>
+    <string name="host_ca_revoke_key_button">Revocar una clave de host…</string>
+    <string name="host_ca_revoke_key_message">Para una clave de host filtrada o copiada: se revocan todos sus certificados, no recibe más y las apps rechazan los hosts que la presenten.</string>
+    <string name="host_ca_revoke_key_title">Revocar una clave de host</string>
+    <string name="host_ca_revoke_message">Las apps dejan de confiar en el certificado de %1$s y se niegan a conectar mientras lo presente.</string>
+    <string name="host_ca_revoked">Revocado</string>
+    <string name="host_ca_rotate_message">Una autoridad nueva firma a partir de ahora. Las apps siguen confiando en la actual durante el solapamiento: vuelve a firmar todos los hosts antes de que termine.</string>
+    <string name="host_ca_rotate_overlap_error">El solapamiento debe ser de 1 a 2160 horas</string>
+    <string name="host_ca_rotate_overlap_hint">De 1 a 2160 (90 días). Después, un host con un certificado antiguo se comprueba por su clave, como antes.</string>
+    <string name="host_ca_rotate_title">Rotar la autoridad de certificación de hosts</string>
+    <string name="host_ca_rotated">Autoridad de hosts rotada: ahora vuelve a firmar tus hosts</string>
+    <string name="host_ca_sign_days">Dura</string>
+    <string name="host_ca_sign_done">El host está firmado.</string>
+    <string name="host_ca_sign_hint">La autoridad firma la clave del host para estos nombres. Así las apps confían en él sin preguntar.</string>
+    <string name="host_ca_sign_how">Cómo</string>
+    <string name="host_ca_sign_how_install">Instalarlo ahora</string>
+    <string name="host_ca_sign_how_install_hint">El servidor se conecta al host, instala el certificado como root (o con sudo sin contraseña) y comprueba que el host lo presenta.</string>
+    <string name="host_ca_sign_how_key">Pegar su clave</string>
+    <string name="host_ca_sign_how_key_hint">Para un host al que el servidor no llega. Tú respondes de que la clave es de verdad la del host.</string>
+    <string name="host_ca_sign_how_script">Dame el script</string>
+    <string name="host_ca_sign_how_script_hint">El servidor se conecta solo para leer la clave pública del host. Tú ejecutas el script en el host.</string>
+    <string name="host_ca_sign_install_failed">No se ha podido instalar: %1$s</string>
+    <string name="host_ca_sign_installed">Firmado e instalado: el host ya presenta su certificado.</string>
+    <string name="host_ca_sign_key">Clave pública del host</string>
+    <string name="host_ca_sign_key_hint">El contenido de /etc/ssh/ssh_host_ed25519_key.pub en el host.</string>
+    <string name="host_ca_sign_managers_only">Puede firmarlo quien gestiona la autoridad de certificación: los propietarios y administradores del equipo o el dueño de la bóveda.</string>
+    <string name="host_ca_sign_names">Otros nombres y direcciones</string>
+    <string name="host_ca_sign_names_hint">Además de %1$s, que siempre se incluye. Separados por comas.</string>
+    <string name="host_ca_sign_no_ca">Crea antes la autoridad de hosts, en la seguridad del equipo o en tu cuenta.</string>
+    <string name="host_ca_sign_ok">Firmar</string>
+    <string name="host_ca_sign_renew">Volver a firmar</string>
+    <string name="host_ca_sign_script_hint">Pega el comando en el host con un usuario con sudo. Solo contiene datos públicos, comprueba sshd -t (restaura la configuración si falla) y recarga sshd sin cerrar sesiones.</string>
+    <string name="host_ca_sign_title">Certificado de host · %1$s</string>
+    <string name="host_ca_title">Autoridad de certificación de hosts</string>
+</resources>

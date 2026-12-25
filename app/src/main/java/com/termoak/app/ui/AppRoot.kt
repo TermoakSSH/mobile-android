@@ -350,6 +350,8 @@ fun AppRoot(app: TermoakApp) {
                 quickConnect(app, nav, host)
             }
         }
+        val choosingSerial by SerialUi.choosing.collectAsState()
+        if (choosingSerial) SerialPortDialog(app, onDismiss = { SerialUi.choosing.value = false }) { nav.showTerminal() }
         val shortcutsSheet by KeyShortcuts.sheet.collectAsState()
         if (shortcutsSheet) KeyboardShortcutsSheet { KeyShortcuts.sheet.value = false }
         BoxWithConstraints(Modifier.fillMaxSize()) {

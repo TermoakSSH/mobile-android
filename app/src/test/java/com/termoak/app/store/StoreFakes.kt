@@ -254,7 +254,7 @@ class FakeLineTracker : LineTracker(NoHandle) {
  * host (SGR colours, bold, underline and inverse), laid out for the size the
  * view gives it, in the colours of the theme the app sets.
  */
-class FakeScreen : TerminalScreen(NoHandle) {
+open class FakeScreen : TerminalScreen(NoHandle) {
     @Volatile private var cols = 80
     @Volatile private var rows = 24
     @Volatile private var colors: TerminalColors = Themes.colors(Themes.DEFAULT)

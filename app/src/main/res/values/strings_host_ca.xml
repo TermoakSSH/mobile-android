@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Host certificates and approvals by several people: the same texts as the desktop app. -->
+<resources>
+    <plurals name="access_approve_several">
+        <item quantity="one">Several people must approve this: after you, %1$d more person has to.</item>
+        <item quantity="other">Several people must approve this: after you, %1$d more have to.</item>
+    </plurals>
+    <plurals name="host_ca_sign_years">
+        <item quantity="one">%1$d year</item>
+        <item quantity="other">%1$d years</item>
+    </plurals>
+    <plurals name="host_ca_signed">
+        <item quantity="one">%1$d valid certificate</item>
+        <item quantity="other">%1$d valid certificates</item>
+    </plurals>
+    <string name="access_approvals">%1$d of %2$d approvals</string>
+    <string name="access_approve_last">Yours is the last approval it needs: the window opens now, for the shortest time anyone gave.</string>
+    <string name="access_approved_part">Approved: the others are still missing</string>
+    <string name="access_notice_updated">Your request for %1$s has %2$d of %3$d approvals</string>
+    <string name="access_policy_error_few_approvers">There are fewer approvers than people who must approve</string>
+    <string name="access_policy_error_needed">The people who must approve must be a number from 1 to 10</string>
+    <string name="access_policy_needed">People who must approve</string>
+    <string name="access_policy_needed_hint">1 to 10. With more than one, the window opens with the last approval; one denial closes the request.</string>
+    <string name="audit_action_host_ca_create">Host authority created</string>
+    <string name="audit_action_host_ca_disable">Host authority disabled</string>
+    <string name="audit_action_host_ca_rotate">Host authority rotated</string>
+    <string name="audit_action_host_cert_issue">Host certificate signed</string>
+    <string name="audit_action_host_cert_revoke">Host certificate revoked</string>
+    <string name="error_access_already_approved">You have already approved this request: the others are missing</string>
+    <string name="error_access_not_enough_approvers">There are not enough people who can approve: add approvers or ask for fewer</string>
+    <string name="error_host_certificate_revoked">the certificate or the key of this host has been revoked: do not trust it until whoever manages it explains why</string>
+    <string name="error_host_key_unreadable">Could not read a public key in /etc/ssh on the host: paste it instead</string>
+    <string name="host_ca_cert_none">This host has no certificate yet.</string>
+    <string name="host_ca_cert_soon">Renew it: ends %1$s</string>
+    <string name="host_ca_certs_empty">No host has been signed yet.</string>
+    <string name="host_ca_certs_title">Host certificates</string>
+    <string name="host_ca_copied_known_hosts">known_hosts line copied</string>
+    <string name="host_ca_create">Create host authority</string>
+    <string name="host_ca_created">Host certificate authority created: now sign your hosts from their menu</string>
+    <string name="host_ca_disable_message">The apps stop trusting its certificates now: each host is checked by its known key again, and unknown ones ask. Nothing changes on the hosts.</string>
+    <string name="host_ca_disable_title">Disable the host certificate authority</string>
+    <string name="host_ca_disabled">Host certificate authority disabled</string>
+    <string name="host_ca_hint">Vouches for your hosts: the apps trust a signed host without asking about its key, also after reinstalling it.</string>
+    <string name="host_ca_how">Sign a host from its menu, with “Host certificate…”.</string>
+    <string name="host_ca_known_hosts">For other SSH clients (known_hosts)</string>
+    <string name="host_ca_known_hosts_hint">The Termoak apps need nothing. In OpenSSH, change * to the names of your hosts.</string>
+    <string name="host_ca_menu">Host certificate…</string>
+    <string name="host_ca_none">There is no host certificate authority yet. With one, nobody has to accept an unknown host key again, and a changed key only passes if it is signed.</string>
+    <string name="host_ca_retiring">Previous authority %1$s is still trusted until %2$s: sign its hosts again before then</string>
+    <string name="host_ca_revoke_key_button">Revoke a host key…</string>
+    <string name="host_ca_revoke_key_message">For a host key that leaked or was copied: every certificate for it is revoked, it gets no more, and the apps refuse hosts that present it.</string>
+    <string name="host_ca_revoke_key_title">Revoke a host key</string>
+    <string name="host_ca_revoke_message">The apps stop trusting the certificate of %1$s and refuse to connect while it presents it.</string>
+    <string name="host_ca_revoked">Revoked</string>
+    <string name="host_ca_rotate_message">A new authority signs from now on. The apps keep trusting the current one during the overlap: sign every host again before it ends.</string>
+    <string name="host_ca_rotate_overlap_error">The overlap must be 1–2160 hours</string>
+    <string name="host_ca_rotate_overlap_hint">1–2160 (90 days). After it, a host with an old certificate is checked by its key, as before.</string>
+    <string name="host_ca_rotate_title">Rotate the host certificate authority</string>
+    <string name="host_ca_rotated">Host certificate authority rotated: now sign your hosts again</string>
+    <string name="host_ca_sign_days">It lasts</string>
+    <string name="host_ca_sign_done">The host is signed.</string>
+    <string name="host_ca_sign_hint">The authority signs the host\'s key for these names. The apps then trust it without asking.</string>
+    <string name="host_ca_sign_how">How</string>
+    <string name="host_ca_sign_how_install">Install it now</string>
+    <string name="host_ca_sign_how_install_hint">The server connects to the host, installs the certificate as root (or with sudo without a password) and checks that the host presents it.</string>
+    <string name="host_ca_sign_how_key">Paste its key</string>
+    <string name="host_ca_sign_how_key_hint">For a host the server cannot reach. You vouch that the key is really the host\'s.</string>
+    <string name="host_ca_sign_how_script">Give me the script</string>
+    <string name="host_ca_sign_how_script_hint">The server connects only to read the host\'s public key. You run the script on the host.</string>
+    <string name="host_ca_sign_install_failed">It could not be installed: %1$s</string>
+    <string name="host_ca_sign_installed">Signed and installed: the host already presents its certificate.</string>
+    <string name="host_ca_sign_key">Host\'s public key</string>
+    <string name="host_ca_sign_key_hint">The content of /etc/ssh/ssh_host_ed25519_key.pub on the host.</string>
+    <string name="host_ca_sign_managers_only">Whoever manages the certificate authority can sign it: the team\'s owners and admins, or the vault\'s owner.</string>
+    <string name="host_ca_sign_names">Other names and addresses</string>
+    <string name="host_ca_sign_names_hint">Besides %1$s, which always goes in. Separated by commas.</string>
+    <string name="host_ca_sign_no_ca">Create the host certificate authority first, in the team\'s security or in your account.</string>
+    <string name="host_ca_sign_ok">Sign</string>
+    <string name="host_ca_sign_renew">Sign again</string>
+    <string name="host_ca_sign_script_hint">Paste the command on the host as a user with sudo. It only has public data, checks sshd -t (restoring the old config if it fails) and reloads sshd without closing sessions.</string>
+    <string name="host_ca_sign_title">Host certificate · %1$s</string>
+    <string name="host_ca_title">Host certificate authority</string>
+</resources>

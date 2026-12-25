@@ -1,5 +1,6 @@
 package com.termoak.app.data
 
+import com.termoak.ffi.AccessApprovalInfo
 import com.termoak.ffi.AccessRequestInfo
 import com.termoak.ffi.AccessRequestStatus
 import com.termoak.ffi.AccessTargetKind
@@ -8,6 +9,7 @@ import com.termoak.ffi.HostAccessInfo
 import com.termoak.ffi.ItemAccess
 import com.termoak.ffi.VaultPolicyInfo
 import com.termoak.ffi.VaultRole
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -318,8 +320,32 @@ object AccessRules {
             selfApproved = o.optBoolean("self_approved", false),
             active = false,
             canDecide = o.optBoolean("can_decide", false),
+            approvalsNeeded = o.optInt("approvals_needed", 1).coerceAtLeast(1).toUInt(),
+            approvals = approvalsOf(o.optJSONArray("approvals")),
         )
         return r.copy(active = isActive(r, now))
+    }
+
+    /** Who approved so far, when several people must. */
+    private fun approvalsOf(a: JSONArray?): List<AccessApprovalInfo> = (0 until (a?.length() ?: 0)).mapNotNull { a?.optJSONObject(it) }.map { o ->
+        AccessApprovalInfo(
+            userId = o.optString("user_id"), name = o.optString("name"), minutes = o.optInt("minutes").coerceAtLeast(0).toUInt(),
+            reason = if (o.isNull("reason")) null else o.optString("reason"), createdAt = o.optLong("created_at"),
+        )
+    }
+
+    /** People who must still approve (0: none, or one is enough and it is you). */
+    fun missingApprovals(r: AccessRequestInfo): Int = (r.approvalsNeeded.toInt() - r.approvals.size).coerceAtLeast(0)
+
+    /** Most people a policy may ask to approve (as the server's). */
+    const val MAX_APPROVALS_NEEDED = 10
+
+    enum class NeededProblem { NUMBER, FEW_APPROVERS }
+
+    /** What is wrong with the people who must approve ([chosen]: approvers picked, 0 for the vault's Admins). */
+    fun neededProblem(text: String, chosen: Int): NeededProblem? {
+        val n = minutes(text, 1..MAX_APPROVALS_NEEDED) ?: return NeededProblem.NUMBER
+        return if (chosen in 1 until n) NeededProblem.FEW_APPROVERS else null
     }
 
     /** An `access_request` message of the events socket. */
@@ -332,13 +358,15 @@ object AccessRules {
     }
 
     /** What to tell the user about an event (`me`: the account's user id); `null`: nothing. */
-    enum class Notice { CREATED, APPROVED, DENIED, DENIED_REASON, REVOKED, EXPIRED, ENDED }
+    enum class Notice { CREATED, APPROVED, UPDATED, DENIED, DENIED_REASON, REVOKED, EXPIRED, ENDED }
 
     fun noticeOf(me: String?, ev: AccessEvent): Notice? {
         val mine = me != null && me == ev.request.requesterId
         return when (ev.event) {
             "created" -> if (!mine) Notice.CREATED else null
             "approved" -> if (mine) Notice.APPROVED else null
+            // One more approval, others missing.
+            "updated" -> if (mine) Notice.UPDATED else null
             "denied" -> if (!mine) null else if (ev.request.decisionReason.isNullOrBlank()) Notice.DENIED else Notice.DENIED_REASON
             "revoked" -> if (mine) Notice.REVOKED else null
             "expired" -> if (mine) Notice.EXPIRED else null

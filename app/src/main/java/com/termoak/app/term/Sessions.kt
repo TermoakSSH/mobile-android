@@ -201,6 +201,9 @@ class Sessions(private val context: Context, private val core: TermoakCore, priv
         )
     }
 
+    /** A serial port over USB (a router's console, a board...) as a terminal. */
+    fun openSerial(ports: SerialPorts, port: SerialPort, baud: Int): TermSession = add(SerialTerminal(ports, port, baud))
+
     /** An open terminal of [hostId] from the phone that is connected or connecting (to reuse it). */
     fun liveLocal(hostId: String, accountId: String? = null): TermSession? = _list.value.firstOrNull {
         it is LocalTerminal && it.hostId == hostId && it.accountId == accountId && it.state.value !is TermState.Closed

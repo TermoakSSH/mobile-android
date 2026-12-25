@@ -173,6 +173,8 @@ dependencies {
     // NFC / USB host as optional features.
     implementation("com.yubico.yubikit:android:3.2.1")
     implementation("com.yubico.yubikit:fido:3.2.1")
+    // USB-serial adapters: routers' consoles and boards over USB OTG (usb-serial-for-android, MIT).
+    implementation(project(":usbserial"))
     // Push without Google (UnifiedPush, Apache-2.0): the user's distributor (ntfy, NextPush...)
     // delivers the server's Web Push messages; the connector makes the Web Push keys and decrypts
     // (with Tink, Apache-2.0). No Play Services or Firebase in any build.

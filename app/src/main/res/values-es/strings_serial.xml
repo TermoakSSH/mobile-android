@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Serial ports over USB (0.8). -->
+<resources>
+    <string name="serial_title">Puerto serie (USB)</string>
+    <string name="serial_hint">La consola de un router o una placa, con un cable USB</string>
+    <string name="serial_none">No se ha detectado ningún puerto serie</string>
+    <string name="serial_none_hint">Conecta al móvil un adaptador USB-serie, o una placa o un router con USB (por USB-C o con un adaptador OTG). Aparecerá aquí solo.</string>
+    <string name="serial_speed">Velocidad</string>
+    <string name="serial_baud">%1$d baudios</string>
+    <string name="serial_line_settings">8 bits de datos, sin paridad y 1 bit de parada (8N1), sin control de flujo.</string>
+    <string name="serial_open">Abrir</string>
+    <string name="serial_banner">Puerto serie conectado: %1$s</string>
+    <string name="serial_opening">Abriendo %1$s a %2$d baudios…</string>
+    <string name="serial_not_found">El adaptador serie no está conectado</string>
+    <string name="serial_no_permission">Android no ha dado permiso a Termoak para usar el adaptador</string>
+    <string name="serial_busy">Otra app está usando el adaptador</string>
+    <string name="serial_speed_unsupported">El adaptador no admite %1$d baudios</string>
+    <string name="serial_open_failed">No se ha podido abrir el puerto serie: %1$s</string>
+    <string name="serial_unplugged">Se ha desconectado el cable USB</string>
+    <string name="serial_lost">Se ha perdido el puerto serie: %1$s</string>
+    <string name="sessions_connected_serial">Conectada · puerto serie</string>
+    <string name="term_serial_port">Puerto serie</string>
+</resources>

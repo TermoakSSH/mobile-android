@@ -18,6 +18,9 @@ class PaletteCommandTest {
         val split = PaletteCommand.available(PaletteCommand.State(tabs = 3, terminalShown = true, splitAvailable = true, splitActive = true))
         assertTrue(PaletteCommand.ADD_TO_SPLIT in split && PaletteCommand.FOCUS_MODE in split && PaletteCommand.BROADCAST in split && PaletteCommand.NEXT_TAB in split)
         assertEquals("cmd:zoomIn", PaletteCommand.ZOOM_IN.key)
+        // Only on phones that can use USB devices.
+        assertFalse(PaletteCommand.SERIAL in split)
+        assertTrue(PaletteCommand.SERIAL in PaletteCommand.available(PaletteCommand.State(serial = true)))
     }
 
     @Test

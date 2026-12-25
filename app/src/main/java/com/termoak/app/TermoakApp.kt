@@ -74,6 +74,9 @@ class TermoakApp : Application() {
         }
     }
     /** The app's shortcuts (touch and hold its icon). */
+    /** USB-serial adapters and boards plugged into the phone (0.8). */
+    val serial: com.termoak.app.term.UsbSerial by lazy { com.termoak.app.term.UsbSerial(this) }
+
     val shortcuts: AppShortcuts by lazy { AppShortcuts(this, core, prefs) }
     /** A shortcut of the app's icon, waiting for the app to do it. */
     val pendingQuickAction = kotlinx.coroutines.flow.MutableStateFlow<com.termoak.app.data.QuickAction?>(null)

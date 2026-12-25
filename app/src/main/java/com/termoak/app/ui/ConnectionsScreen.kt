@@ -379,6 +379,7 @@ private fun LocalSessionRow(s: TermSession, host: SshHost?, onClick: () -> Unit,
             when {
                 s.persistent -> R.string.sessions_connected_server
                 s is com.termoak.app.term.LocalTerminal && s.telnet -> R.string.sessions_connected_telnet
+                s is com.termoak.app.term.SerialTerminal -> R.string.sessions_connected_serial
                 else -> R.string.sessions_connected_ssh
             },
         )

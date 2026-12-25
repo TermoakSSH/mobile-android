@@ -926,6 +926,7 @@ private fun terminalStatus(session: TermSession, state: TermState, live: LiveSha
             when {
                 session.persistent -> R.string.term_server_session
                 session is LocalTerminal && session.telnet -> R.string.term_telnet_from_phone
+                session is com.termoak.app.term.SerialTerminal -> R.string.term_serial_port
                 else -> R.string.term_ssh_from_phone
             },
         )

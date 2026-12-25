@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Code
@@ -180,6 +181,7 @@ fun CommandPaletteDialog(app: TermoakApp, nav: NavHostController, onDismiss: () 
         // Actions of the app.
         val state = PaletteCommand.State(
             tabs = tabs.size, terminalShown = terminalShown, splitAvailable = maxPanes >= 2, splitActive = split.on && terminalShown,
+            serial = app.serial.available,
         )
         PaletteCommand.available(state).forEach { c ->
             val (title, icon) = when (c) {
@@ -192,6 +194,7 @@ fun CommandPaletteDialog(app: TermoakApp, nav: NavHostController, onDismiss: () 
                 PaletteCommand.ZOOM_IN -> resources.getString(R.string.kb_zoom_in) to Icons.Outlined.TextIncrease
                 PaletteCommand.ZOOM_OUT -> resources.getString(R.string.kb_zoom_out) to Icons.Outlined.TextDecrease
                 PaletteCommand.ZOOM_RESET -> resources.getString(R.string.kb_zoom_reset) to Icons.Outlined.TextFields
+                PaletteCommand.SERIAL -> resources.getString(R.string.serial_title) to Icons.Outlined.Cable
                 PaletteCommand.TOGGLE_THEME -> resources.getString(R.string.palette_cmd_toggle_theme) to Icons.Outlined.Contrast
             }
             add(PaletteItem(PaletteEntry(c.key, PaletteKind.COMMAND, title, resources.getString(R.string.palette_kind_command), c.keywords), icon) {
@@ -212,6 +215,7 @@ fun CommandPaletteDialog(app: TermoakApp, nav: NavHostController, onDismiss: () 
                     PaletteCommand.ZOOM_IN -> app.prefs.setFontSize(fontSize + 1)
                     PaletteCommand.ZOOM_OUT -> app.prefs.setFontSize(fontSize - 1)
                     PaletteCommand.ZOOM_RESET -> app.prefs.setFontSize(Prefs.DEFAULT_FONT)
+                    PaletteCommand.SERIAL -> SerialUi.choosing.value = true
                     PaletteCommand.TOGGLE_THEME -> {
                         val dark = theme == ThemeMode.DARK || (theme == ThemeMode.SYSTEM && systemDark)
                         app.prefs.setTheme(if (dark) ThemeMode.LIGHT else ThemeMode.DARK)

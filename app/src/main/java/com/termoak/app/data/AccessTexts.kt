@@ -36,6 +36,10 @@ object AccessTexts {
         "networks_forbidden_by_policy" to R.string.error_networks_forbidden_by_policy,
         "recording_required" to R.string.error_recording_required,
         "invalid_reason" to R.string.error_invalid_reason,
+        "access_not_enough_approvers" to R.string.error_access_not_enough_approvers,
+        "access_already_approved" to R.string.error_access_already_approved,
+        "host_certificate_revoked" to R.string.error_host_certificate_revoked,
+        "host_key_unreadable" to R.string.error_host_key_unreadable,
     )
 
     /** Close reason → its text. */
@@ -149,6 +153,7 @@ object AccessTexts {
             AccessRules.Notice.DENIED -> res.getString(R.string.access_notice_denied, target)
             AccessRules.Notice.DENIED_REASON -> res.getString(R.string.access_notice_denied_reason, target, r.decisionReason.orEmpty())
             AccessRules.Notice.REVOKED -> res.getString(R.string.access_notice_revoked, r.decidedByName.orEmpty(), target)
+            AccessRules.Notice.UPDATED -> res.getString(R.string.access_notice_updated, target, r.approvals.size, r.approvalsNeeded.toInt())
             AccessRules.Notice.EXPIRED -> res.getString(R.string.access_notice_expired, target)
             AccessRules.Notice.ENDED -> res.getString(R.string.access_notice_ended, target)
         }

@@ -7,13 +7,13 @@ package com.termoak.app.data
  */
 enum class PaletteCommand(val id: String) {
     HOME("home"), NEXT_TAB("nextTab"), CLOSE_TAB("closeTab"), ADD_TO_SPLIT("addToSplit"), FOCUS_MODE("focusMode"),
-    BROADCAST("broadcast"), ZOOM_IN("zoomIn"), ZOOM_OUT("zoomOut"), ZOOM_RESET("zoomReset"), TOGGLE_THEME("toggleTheme");
+    BROADCAST("broadcast"), ZOOM_IN("zoomIn"), ZOOM_OUT("zoomOut"), ZOOM_RESET("zoomReset"), SERIAL("serial"), TOGGLE_THEME("toggleTheme");
 
     /** The palette's stable key (`cmd:<name>`, like the desktop's and iOS's). */
     val key: String get() = "cmd:$id"
 
     /** What is open and shown now. */
-    data class State(val tabs: Int = 0, val terminalShown: Boolean = false, val splitAvailable: Boolean = false, val splitActive: Boolean = false)
+    data class State(val tabs: Int = 0, val terminalShown: Boolean = false, val splitAvailable: Boolean = false, val splitActive: Boolean = false, val serial: Boolean = false)
 
     /** English words it is also found by (whatever the app's language). */
     val keywords: List<String>
@@ -27,6 +27,7 @@ enum class PaletteCommand(val id: String) {
             ZOOM_IN -> listOf("zoom", "bigger", "font")
             ZOOM_OUT -> listOf("zoom", "smaller", "font")
             ZOOM_RESET -> listOf("zoom", "reset", "font")
+            SERIAL -> listOf("serial", "usb", "console", "uart")
             TOGGLE_THEME -> listOf("theme", "appearance", "dark", "light")
         }
 
@@ -39,6 +40,7 @@ enum class PaletteCommand(val id: String) {
                 ADD_TO_SPLIT -> s.splitAvailable && s.tabs >= 2
                 FOCUS_MODE, BROADCAST -> s.splitActive
                 ZOOM_IN, ZOOM_OUT, ZOOM_RESET -> s.tabs > 0
+                SERIAL -> s.serial
                 TOGGLE_THEME -> true
             }
         }

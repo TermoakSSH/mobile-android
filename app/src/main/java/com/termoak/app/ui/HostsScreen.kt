@@ -46,6 +46,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
@@ -391,6 +393,7 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
 
     /** A host being tested from the server through its network. */
     var networkTest by remember { mutableStateOf<SshHost?>(null) }
+    var certifying by remember { mutableStateOf<SshHost?>(null) }
     val statusChecks by app.prefs.hostStatusChecks.collectAsState()
     val statusOff by app.prefs.hostStatusOff.collectAsState()
     /**
@@ -457,6 +460,10 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
             add(ItemAction(Icons.Outlined.VerifiedUser, stringResource(R.string.access_menu_policy), 1) {
                 nav.navigate(Routes.accessPolicy(host.accountId!!, host.vaultId.orEmpty(), "host", host.id))
             })
+        }
+        // The authority that vouches for hosts: sign this one (0.8).
+        if (host.accountId != null && hostVault?.role == com.termoak.ffi.VaultRole.MANAGER && !host.isTelnet && com.termoak.app.data.AccessBook.hostCa(host.accountId)) {
+            add(ItemAction(Icons.Outlined.Badge, stringResource(R.string.host_ca_menu), 1) { certifying = host })
         }
         // Through its private network: the server tests it (only when asked; the status check skips these hosts).
         com.termoak.app.data.NetworkBook.networkOf(host)?.let { net ->
@@ -594,6 +601,7 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
                 if (groupId == null && com.termoak.app.data.AccessBook.team2faAll().isNotEmpty()) full { Team2faBanner(app, nav) }
                 // E2EE (0.7 phase 5c): locked here, another device asking for the key, members waiting for a vault key.
                 if (groupId == null && loggedIn == true && com.termoak.app.data.E2eeBook.anySupported()) full { E2eeHomeBanners(app, nav) }
+                if (groupId == null) full { SerialBanner(app) }
                 full { SearchField(query, searchFocus) { query = it } }
                 if (hosts.isEmpty() && groups.isEmpty()) {
                     full {
@@ -823,6 +831,11 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
             SheetAction(Icons.Outlined.Key, stringResource(R.string.hosts_new_key)) {
                 creating = false; nav.goVault(Routes.keys(KeysAction.GENERATE))
             }
+            if (app.serial.available) {
+                SheetAction(Icons.Outlined.Cable, stringResource(R.string.serial_title), stringResource(R.string.serial_hint)) {
+                    creating = false; SerialUi.choosing.value = true
+                }
+            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SheetAction(Icons.Outlined.Description, stringResource(R.string.import_hosts_title), stringResource(R.string.hosts_import_config_hint)) {
                 creating = false; nav.navigate(Routes.IMPORT)
@@ -912,6 +925,7 @@ fun HostsScreen(app: TermoakApp, nav: NavHostController, groupId: String?, group
         CloudAccountsSheet(app, cloudAccounts, onSynced = { reload(); app.accounts.sync() }) { showCloudSync = false }
     }
     networkTest?.let { host -> HostNetworkTest(app, host) { networkTest = null } }
+    certifying?.let { host -> HostCertificateDialog(app, host) { certifying = null } }
     deleting?.let { host ->
         ConfirmDialog(
             title = stringResource(R.string.hosts_delete_title, host.label),
@@ -1541,6 +1555,7 @@ private fun DesktopHosts(
                             ) {
                                 attention?.let { a -> full { AccountAttention(app, nav, a) } }
                                 full { UpdateBanner() }
+                                full { SerialBanner(app) }
                                 if (loggedIn && onServerCount > 0) full { ServerSessionsNotice(onServerCount, onServerSessions) }
                                 if (hosts.isEmpty() && groups.isEmpty()) {
                                     full {

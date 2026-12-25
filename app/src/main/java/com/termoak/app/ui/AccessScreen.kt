@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -184,7 +185,7 @@ fun AccessScreen(app: TermoakApp, nav: NavHostController, focus: AccessFocus? = 
     approving?.let { ar ->
         ApproveDialog(ar.r, onDismiss = { approving = null }) { minutes, note ->
             approving = null
-            act(R.string.access_approved, {
+            act(if (AccessRules.missingApprovals(ar.r) > 1) R.string.access_approved_part else R.string.access_approved, {
                 app.accounts.handle(ar.accountId)?.approveAccessRequest(
                     ar.r.id, minutes.takeIf { it < ar.r.minutes.toInt() }?.toUInt(), note.trim().ifEmpty { null },
                 )
@@ -349,6 +350,13 @@ fun RequestCard(ar: AccountRequest, now: Long, mine: Boolean = false, actions: (
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (r.approvalsNeeded > 1u) {
+                Text(
+                    (listOf(stringResource(R.string.access_approvals, r.approvals.size, r.approvalsNeeded.toInt())) +
+                        r.approvals.map { it.name.let(::shownEmail) }.filter { it.isNotBlank() }.joinToString(", ").ifBlank { null }).filterNotNull().joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (r.selfApproved) Text(stringResource(R.string.access_self_approved), style = MaterialTheme.typography.labelSmall, color = Brand.Amber)
             if (actions != null) {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) { actions() }
@@ -374,6 +382,10 @@ fun ApproveDialog(r: AccessRequestInfo, onDismiss: () -> Unit, inline: Boolean =
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(summary(r))
+                if (r.approvalsNeeded > 1u) {
+                    val others = AccessRules.missingApprovals(r) - 1
+                    Text(if (others > 0) pluralStringResource(R.plurals.access_approve_several, others, others) else stringResource(R.string.access_approve_last))
+                }
                 Picker(stringResource(R.string.access_approve_window), AccessTexts.duration(res, minutes), null, choices.map { it to AccessTexts.duration(res, it) }) {
                     minutes = it
                 }

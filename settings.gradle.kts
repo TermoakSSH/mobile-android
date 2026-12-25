@@ -21,3 +21,6 @@ rootProject.name = "Termoak"
 include(":app")
 include(":termoak")
 project(":termoak").projectDir = file("core/bindings/kotlin")
+// Drivers of USB-serial adapters (MIT), copied in third_party/.
+include(":usbserial")
+project(":usbserial").projectDir = file("third_party/usb-serial-for-android")
