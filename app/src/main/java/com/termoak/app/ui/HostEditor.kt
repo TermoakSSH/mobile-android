@@ -131,7 +131,7 @@ private val HostColors = listOf("#4f7cff", "#30a46c", "#f5a524", "#e5484d", "#8e
 
 /** Fields of the host editor that can show an error under them. */
 internal enum class HostField(val advanced: Boolean = false) {
-    ADDRESS, PORT, KEEPALIVE(true), ENV(true), PROXY_ADDRESS(true), PROXY_PORT(true)
+    ADDRESS, PORT, KEEPALIVE(true), ENV(true), MOSH_PORTS(true), PROXY_ADDRESS(true), PROXY_PORT(true)
 }
 
 /**
@@ -164,7 +164,7 @@ internal object HostForm {
     /** Does the host use anything of the "Advanced" section? (Then it starts open.) */
     fun hasAdvanced(s: HostSettings): Boolean =
         !s.jumpHostIds.isNullOrEmpty() || s.proxy != null || s.networkId != null || s.agentForwarding == true || s.keepaliveSecs != null ||
-            s.startupSnippetId != null || s.env.isNotEmpty() || s.recordSessions == true || !s.term.isNullOrBlank() ||
+            s.mosh != null || s.moshPorts != null || s.startupSnippetId != null || s.env.isNotEmpty() || s.recordSessions == true || !s.term.isNullOrBlank() ||
             s.theme != null
 }
 
@@ -252,6 +252,9 @@ fun HostEditor(
     val otherHosts = allHosts.filter { place.reaches(it.accountId, it.vaultId) }
     var agentForwarding by remember { mutableStateOf(s0.agentForwarding == true) }
     var keepalive by remember { mutableStateOf(s0.keepaliveSecs?.toString() ?: "") }
+    // Terminals over Mosh (0.8): its own (`null`: its group's, or SSH), and its UDP ports.
+    var mosh by remember { mutableStateOf(s0.mosh) }
+    var moshPorts by remember { mutableStateOf(s0.moshPorts ?: "") }
     var startupSnippet by remember { mutableStateOf(s0.startupSnippetId) }
     var env by remember { mutableStateOf(HostForm.envText(s0.env)) }
     var term by remember { mutableStateOf(s0.term ?: "") }
@@ -304,6 +307,8 @@ fun HostEditor(
         if (port.isNotBlank() && portValue == null) e[HostField.PORT] = resources.getString(R.string.editor_error_port)
         val keepaliveValue = keepalive.trim().takeIf { it.isNotEmpty() }?.toUIntOrNull()
         if (keepalive.isNotBlank() && keepaliveValue == null && !telnet) e[HostField.KEEPALIVE] = resources.getString(R.string.editor_error_keepalive)
+        val moshPortsValue = moshPorts.trim().takeIf { it.isNotEmpty() && !telnet }?.let { com.termoak.ffi.moshPorts(it) }
+        if (moshPorts.isNotBlank() && moshPortsValue == null && !telnet) e[HostField.MOSH_PORTS] = resources.getString(R.string.mosh_error_ports)
         // Hidden for Telnet (SSH only): kept as it was if it doesn't read.
         val envValue = HostForm.env(env).getOrElse {
             if (!telnet) e[HostField.ENV] = resources.getString(R.string.editor_error_env, it.message ?: "")
@@ -355,6 +360,8 @@ fun HostEditor(
                 env = envValue,
                 keepaliveSecs = keepaliveValue,
                 agentForwarding = if (agentForwarding && !telnet) true else null,
+                mosh = mosh.takeIf { !telnet },
+                moshPorts = moshPortsValue,
                 term = term.trim().ifEmpty { null },
                 theme = theme,
                 recordSessions = if (record) true else null,
@@ -824,6 +831,13 @@ fun HostEditor(
                             error = errors[HostField.KEEPALIVE] ?: stringResource(R.string.editor_keepalive_hint),
                             isError = HostField.KEEPALIVE in errors,
                             imeAction = ImeAction.Done, onIme = { save(false) },
+                        )
+                        FormDivider()
+                        MoshFields(
+                            mosh, { mosh = it }, moshPorts, { moshPorts = it; clearError(HostField.MOSH_PORTS) },
+                            inherited = inherited.mosh == true, inheritedPorts = inherited.moshPorts, card = true,
+                            indirect = jumps.isNotEmpty() || proxyKind != null || networkId != null,
+                            error = errors[HostField.MOSH_PORTS],
                         )
                     }
 

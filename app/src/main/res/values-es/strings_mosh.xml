@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Terminals over Mosh (0.8). -->
+<resources>
+    <string name="term_mosh_from_phone">Mosh desde el móvil</string>
+    <string name="sessions_connected_mosh">Conectada · Mosh desde el móvil</string>
+    <string name="mosh_label">Mosh</string>
+    <string name="mosh_inherit">El del grupo, o solo SSH</string>
+    <string name="mosh_on">Mosh si se puede</string>
+    <string name="mosh_off">Solo SSH</string>
+    <string name="mosh_on_hint">Sus terminales siguen abiertos aunque cambies de red o se duerma el móvil. El host necesita mosh-server y un puerto UDP abierto; si no se puede, se abre un terminal SSH.</string>
+    <string name="mosh_inherited_hint">De su grupo: Mosh si se puede; si no, SSH.</string>
+    <string name="mosh_off_hint">Mosh mantiene el terminal abierto aunque cambies de red o se duerma el móvil. El host necesita mosh-server.</string>
+    <string name="mosh_route_hint">A este host se llega por un salto, un proxy o una red privada, que no llevan UDP: se abrirá un terminal SSH.</string>
+    <string name="mosh_ports">Puertos UDP de Mosh</string>
+    <string name="mosh_ports_hint">Un puerto (60001) o un rango (60000:60010) abierto en el cortafuegos del host. Vacío: los del grupo, o los de Mosh.</string>
+    <string name="mosh_error_ports">Escribe un puerto UDP (60001) o un rango (60000:60010)</string>
+    <string name="mosh_silent">Sin respuesta desde hace %1$s s</string>
+    <string name="mosh_silent_minutes">Sin respuesta desde hace %1$s min</string>
+    <string name="mosh_silent_description">El host no responde. El terminal sigue abierto y continúa solo cuando vuelva la red.</string>
+    <string name="mosh_not_installed">%1$s no tiene mosh-server: se ha abierto por SSH. Instala el paquete mosh en el host para usar Mosh.</string>
+    <string name="mosh_route">A %1$s se llega por un salto, un proxy o una red privada: se ha abierto por SSH, porque Mosh necesita UDP directo.</string>
+    <string name="mosh_no_udp">No llega nada del puerto UDP %2$s de %1$s: se ha abierto por SSH. Revisa su cortafuegos.</string>
+    <string name="mosh_failed">Mosh no ha podido arrancar en %1$s: se ha abierto por SSH. %2$s</string>
+</resources>

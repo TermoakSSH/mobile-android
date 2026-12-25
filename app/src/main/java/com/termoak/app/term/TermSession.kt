@@ -345,6 +345,9 @@ abstract class TermSession(
      */
     open suspend fun latencyMs(): Double? = null
 
+    /** Seconds without an answer while the terminal waits for the network (Mosh), or `null`. */
+    open fun silentSecs(): Int? = null
+
     abstract fun start()
     protected abstract fun send(bytes: ByteArray)
     protected abstract fun resizeRemote(cols: UInt, rows: UInt)

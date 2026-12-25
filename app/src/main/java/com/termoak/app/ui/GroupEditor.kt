@@ -55,6 +55,10 @@ internal fun GroupEditorDialog(app: TermoakApp, group: HostGroup, onDismiss: () 
     }
     var agent by remember(group) { mutableStateOf(s0.agentForwarding) }
     var record by remember(group) { mutableStateOf(s0.recordSessions) }
+    // Terminals over Mosh (0.8), and its UDP ports.
+    var mosh by remember(group) { mutableStateOf(s0.mosh) }
+    var moshPorts by remember(group) { mutableStateOf(s0.moshPorts.orEmpty()) }
+    var moshPortsWrong by remember(group) { mutableStateOf(false) }
     // Private network (0.7) for the hosts inside: `null` inherits the parent group's (or direct).
     var networkId by remember(group) { mutableStateOf(s0.networkId) }
     // Teams security: "Team certificate" for the hosts inside (`null`: the parent group's, or password/key).
@@ -107,6 +111,12 @@ internal fun GroupEditorDialog(app: TermoakApp, group: HostGroup, onDismiss: () 
                 }
                 Picker(stringResource(R.string.editor_agent_forwarding), choices.first { it.first == agent }.second, null, choices) { agent = it }
                 Picker(stringResource(R.string.editor_record), choices.first { it.first == record }.second, null, choices) { record = it }
+                val parent = remember(groups, group.parentId) { com.termoak.app.data.GroupDefaults.inherited(group.parentId, groups) }
+                MoshFields(
+                    mosh, { mosh = it }, moshPorts, { moshPorts = it; moshPortsWrong = false },
+                    inherited = parent.mosh == true, inheritedPorts = parent.moshPorts, card = false,
+                    error = if (moshPortsWrong) stringResource(R.string.mosh_error_ports) else null,
+                )
                 if (place.account != null && (com.termoak.app.data.AccessBook.supported(place.account) || groupAuth != null)) {
                     AuthField(
                         own = groupAuth,
@@ -130,6 +140,11 @@ internal fun GroupEditorDialog(app: TermoakApp, group: HostGroup, onDismiss: () 
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank(), onClick = {
+                val ports = moshPorts.takeIf { it.isNotBlank() }?.let { com.termoak.ffi.moshPorts(it) }
+                if (ports == null && moshPorts.isNotBlank()) {
+                    moshPortsWrong = true
+                    return@TextButton
+                }
                 val settings = s0.copy(
                     username = user.ifEmpty { null },
                     port = port.toUIntOrNull()?.takeIf { it in 1u..65535u },
@@ -139,6 +154,8 @@ internal fun GroupEditorDialog(app: TermoakApp, group: HostGroup, onDismiss: () 
                     keyId = credential.removePrefix("key:").takeIf { credential.startsWith("key:") },
                     agentForwarding = agent,
                     recordSessions = record,
+                    mosh = mosh,
+                    moshPorts = ports,
                     networkId = if (place.account == null) null else networkId,
                     auth = if (place.account == null) null else groupAuth,
                 )

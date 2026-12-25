@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Terminals over Mosh (0.8). -->
+<resources>
+    <string name="term_mosh_from_phone">Mosh from the phone</string>
+    <string name="sessions_connected_mosh">Connected · Mosh from the phone</string>
+    <string name="mosh_label">Mosh</string>
+    <string name="mosh_inherit">Group\'s, or SSH only</string>
+    <string name="mosh_on">Mosh when possible</string>
+    <string name="mosh_off">SSH only</string>
+    <string name="mosh_on_hint">Its terminals stay open when you change network or the phone sleeps. The host needs mosh-server and a UDP port open; if it is not possible, an SSH terminal opens.</string>
+    <string name="mosh_inherited_hint">From its group: Mosh when possible, else SSH.</string>
+    <string name="mosh_off_hint">Mosh keeps the terminal open when you change network or the phone sleeps. The host needs mosh-server.</string>
+    <string name="mosh_route_hint">This host is reached through a jump host, a proxy or a private network, which do not carry UDP: an SSH terminal will open.</string>
+    <string name="mosh_ports">UDP ports for Mosh</string>
+    <string name="mosh_ports_hint">A port (60001) or a range (60000:60010) open in the host\'s firewall. Empty: the group\'s, or Mosh\'s own.</string>
+    <string name="mosh_error_ports">Write a UDP port (60001) or a range (60000:60010)</string>
+    <string name="mosh_silent">No answer for %1$s s</string>
+    <string name="mosh_silent_minutes">No answer for %1$s min</string>
+    <string name="mosh_silent_description">The host does not answer. The terminal stays open and goes on by itself when the network comes back.</string>
+    <string name="mosh_not_installed">%1$s has no mosh-server: opened over SSH. Install the mosh package on the host to use Mosh.</string>
+    <string name="mosh_route">%1$s is reached through a jump host, a proxy or a private network: opened over SSH, because Mosh needs direct UDP.</string>
+    <string name="mosh_no_udp">Nothing arrives from UDP port %2$s of %1$s: opened over SSH. Check its firewall.</string>
+    <string name="mosh_failed">Mosh could not start on %1$s: opened over SSH. %2$s</string>
+</resources>

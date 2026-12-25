@@ -168,7 +168,7 @@ class Tunnels(private val core: TermoakCore, private val sessions: Sessions) {
                 .filter { it.autoStart && it.uid !in _running.value && it.uid !in _starting.value }
             if (automatic.isEmpty()) return@launch
             val key = hostKey(terminal.accountId, hostId)
-            val conn = connections[key]?.takeIf { !it.session.isClosed() }
+            val conn = connections[key]?.takeIf { !it.session.sshClosed() }
                 ?: terminal.connection()?.let { Connection(it, own = false).also { c -> connections[key] = c } }
                 ?: return@launch
             for (f in automatic) {
@@ -186,7 +186,7 @@ class Tunnels(private val core: TermoakCore, private val sessions: Sessions) {
     private suspend fun connection(hostId: String, accountId: String?): SshSession {
         val key = hostKey(accountId, hostId)
         connections[key]?.let { c ->
-            if (!c.session.isClosed()) return c.session
+            if (!c.session.sshClosed()) return c.session
             connections.remove(key)
         }
         // A terminal open to that host: its connection, without connecting again.

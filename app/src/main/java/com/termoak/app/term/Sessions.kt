@@ -115,6 +115,8 @@ class Sessions(private val context: Context, private val core: TermoakCore, priv
 
                     override fun onAvailable(network: android.net.Network) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            // Wi-Fi to mobile data without losing it in between: only Mosh terminals care.
+                            _list.value.filterIsInstance<LocalTerminal>().forEach { it.networkChanged() }
                             if (networkLostAt == null) return@post
                             networkLostAt = null
                             // Long enough to check the ones that still look connected.

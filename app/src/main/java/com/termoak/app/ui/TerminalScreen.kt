@@ -148,6 +148,7 @@ import com.termoak.app.term.KeyStroke
 import com.termoak.app.term.Latency
 import com.termoak.app.term.LiveShare
 import com.termoak.app.term.LocalTerminal
+import com.termoak.app.term.MoshTexts
 import com.termoak.app.term.Paste
 import com.termoak.app.term.Pending
 import com.termoak.app.term.ServerTerminal
@@ -926,6 +927,7 @@ private fun terminalStatus(session: TermSession, state: TermState, live: LiveSha
             when {
                 session.persistent -> R.string.term_server_session
                 session is LocalTerminal && session.telnet -> R.string.term_telnet_from_phone
+                session is LocalTerminal && session.mosh -> R.string.term_mosh_from_phone
                 session is com.termoak.app.term.SerialTerminal -> R.string.term_serial_port
                 else -> R.string.term_ssh_from_phone
             },
@@ -988,6 +990,7 @@ private fun DesktopTerminalToolbar(
             }
             Pill(kind, kindColor, Modifier.padding(start = 8.dp))
             if (session is LocalTerminal && session.telnet) Pill("Telnet", Brand.Amber, Modifier.padding(start = 4.dp))
+            if (session is LocalTerminal && state == TermState.Running && session.mosh) Pill("Mosh", Brand.Blue, Modifier.padding(start = 4.dp))
             if (sharedLocally != null) Pill(stringResource(R.string.term_kind_shared), Brand.Green, Modifier.padding(start = 4.dp))
             network?.let { Pill(stringResource(R.string.networks_via, it), Brand.Blue, Modifier.padding(start = 4.dp).testTag("terminal-via")) }
             accessPills()
@@ -1033,59 +1036,72 @@ private fun DesktopTerminalToolbar(
     }
 }
 
+/** What the latency badge shows: the round trip, or the seconds a Mosh terminal has been without an answer. */
+private data class LinkHealth(val ms: Double? = null, val silentSecs: Int? = null)
+
 /**
  * The latency of a terminal from the phone, measured every few seconds
  * while it is on screen (the app in the foreground) and connected; `null`
- * while unknown.
+ * while unknown. Every second while a Mosh terminal has no answer.
  */
 @Composable
-private fun rememberLatency(session: TermSession, state: TermState): Double? {
-    var ms by remember(session) { mutableStateOf<Double?>(null) }
+private fun rememberLatency(session: TermSession, state: TermState): LinkHealth {
+    var health by remember(session) { mutableStateOf(LinkHealth()) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val running = state == TermState.Running
     LaunchedEffect(session, running) {
-        ms = null
+        health = LinkHealth()
         if (!running) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
-                ms = session.latencyMs()
-                kotlinx.coroutines.delay(Latency.INTERVAL_MS)
+                val silent = session.silentSecs()
+                health = if (silent != null) LinkHealth(silentSecs = silent) else LinkHealth(ms = session.latencyMs())
+                kotlinx.coroutines.delay(if (silent != null) 1000L else Latency.INTERVAL_MS)
             }
         }
     }
-    return ms
+    return health
 }
 
 /** Color of a latency: gray when fine (or unknown), amber from 150 ms, red from 400 ms. */
-private fun latencyColor(ms: Double?): Color = when (Latency.level(ms)) {
-    Latency.Level.UNKNOWN, Latency.Level.GOOD -> KeyFg.copy(alpha = 0.6f)
-    Latency.Level.FAIR -> Brand.Amber
-    Latency.Level.POOR -> Brand.Red
+private fun latencyColor(health: LinkHealth): Color = when {
+    health.silentSecs != null -> Brand.Amber
+    else -> when (Latency.level(health.ms)) {
+        Latency.Level.UNKNOWN, Latency.Level.GOOD -> KeyFg.copy(alpha = 0.6f)
+        Latency.Level.FAIR -> Brand.Amber
+        Latency.Level.POOR -> Brand.Red
+    }
 }
 
 /** "42 ms" in the phone's terminal bar. */
 @Composable
 private fun LatencyText(session: TermSession, state: TermState) {
-    val ms = rememberLatency(session, state)
-    val description = latencyDescription(ms, session.persistent)
+    val health = rememberLatency(session, state)
+    val description = latencyDescription(health, session.persistent)
     Text(
-        Latency.format(ms), Modifier.semantics { contentDescription = description },
-        color = latencyColor(ms), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+        healthText(health), Modifier.semantics { contentDescription = description },
+        color = latencyColor(health), style = MaterialTheme.typography.labelSmall, maxLines = 1,
     )
 }
 
 /** "42 ms" as a badge of the desktop toolbar. */
 @Composable
 private fun LatencyPill(session: TermSession, state: TermState, modifier: Modifier = Modifier) {
-    val ms = rememberLatency(session, state)
-    val description = latencyDescription(ms, session.persistent)
-    Pill(Latency.format(ms), latencyColor(ms).copy(alpha = 1f), modifier.semantics { contentDescription = description })
+    val health = rememberLatency(session, state)
+    val description = latencyDescription(health, session.persistent)
+    Pill(healthText(health), latencyColor(health).copy(alpha = 1f), modifier.semantics { contentDescription = description })
 }
+
+/** "42 ms", or "No answer for 12 s". */
+@Composable
+private fun healthText(health: LinkHealth): String =
+    health.silentSecs?.let { MoshTexts.silence(it).asString() } ?: Latency.format(health.ms)
 
 /** For TalkBack: "Latency: 42 ms" (to the server, for a server session). */
 @Composable
-private fun latencyDescription(ms: Double?, server: Boolean): String =
-    stringResource(if (server) R.string.term_latency_server else R.string.term_latency, Latency.format(ms))
+private fun latencyDescription(health: LinkHealth, server: Boolean): String =
+    if (health.silentSecs != null) stringResource(R.string.mosh_silent_description)
+    else stringResource(if (server) R.string.term_latency_server else R.string.term_latency, Latency.format(health.ms))
 
 /** Server sessions in the toolbar (the desktop's "info" color). */
 private val ServerKindColor = Color(0xFF2BA6B5)

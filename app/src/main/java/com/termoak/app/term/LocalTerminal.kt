@@ -56,6 +56,19 @@ class LocalTerminal(
     /** Until when a drop reconnects by itself (just after coming back). */
     @Volatile private var reconnectsUntil = 0L
 
+    /** A Mosh terminal (0.8): it goes on by itself through changes of network and while the phone sleeps. */
+    @Volatile var mosh = false
+        private set
+
+    /** Another network, or back to the foreground: a Mosh terminal tells the host at once. */
+    fun networkChanged() {
+        if (mosh) handle?.let { runCatching { it.networkChanged() } }
+    }
+
+    /** Seconds a Mosh terminal has been without an answer, when they are too many. */
+    override fun silentSecs(): Int? =
+        if (!mosh || _state.value != TermState.Running) null else handle?.let { runCatching { it.silentSecs()?.toInt() }.getOrNull() }
+
     /** The app goes to the background (or the network drops). */
     fun leaving() {
         connectedWhenLeaving = _state.value == TermState.Running
@@ -67,6 +80,12 @@ class LocalTerminal(
      * if it drops in the next seconds it reconnects too. Not the ones closed by hand or by `exit`.
      */
     fun returned(awayMs: Long) {
+        if (mosh) {
+            // It was never cut: closed means that its shell ended.
+            connectedWhenLeaving = false
+            networkChanged()
+            return
+        }
         val action = AutoReconnect.onReturn(
             connectedWhenLeaving, asleep, _state.value is TermState.Closed, _state.value == TermState.Running, endedByProgram, awayMs,
         )
@@ -152,14 +171,20 @@ class LocalTerminal(
         return _sharedId.value
     }
 
-    /**
-     * A new reference to this terminal's SSH connection (to browse its files
-     * without connecting again), while connected. Whoever takes it closes it.
-     */
     /** The recording of this terminal (an asciicast `.cast` file the engine writes), when its host records sessions. */
     fun recordingPath(): String? = handle?.let { runCatching { it.recordingPath() }.getOrNull() }
 
-    fun connection(): SshSession? = handle?.takeIf { _state.value == TermState.Running && !telnet }?.session()
+    /**
+     * A new reference to this terminal's SSH connection (to browse its files
+     * without connecting again), while connected. Whoever takes it closes it.
+     * A Mosh terminal may outlive the one it started with: then there is none.
+     */
+    fun connection(): SshSession? {
+        val session = handle?.takeIf { _state.value == TermState.Running && !telnet }?.session() ?: return null
+        if (!session.sshClosed()) return session
+        session.close()
+        return null
+    }
 
     /** The relay share, once [shareOrThrow] made it. */
     val sharedTerminal: SharedTerminal? get() = shared
@@ -204,7 +229,9 @@ class LocalTerminal(
                     record = record,
                     keyChanged = this@LocalTerminal,
                 )
+                mosh = handle?.isMosh() == true
                 _state.value = TermState.Running
+                handle?.noMosh()?.let { toast(MoshTexts.unavailable(label, it)) }
                 onConnected()
             } catch (e: TermoakException) {
                 // Teams security: "Approval needed" with Request access instead of only the error.
@@ -309,6 +336,7 @@ class LocalTerminal(
             it.close()
         }
         handle = null
+        mosh = false
     }
 
     // ----- TerminalListener (terminal thread, in order) -----

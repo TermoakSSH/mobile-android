@@ -25,6 +25,8 @@ object GroupDefaults {
         theme = over.theme ?: base.theme,
         recordSessions = over.recordSessions ?: base.recordSessions,
         proxy = over.proxy ?: base.proxy,
+        mosh = over.mosh ?: base.mosh,
+        moshPorts = over.moshPorts ?: base.moshPorts,
     )
 
     /** The defaults a host in [groupId] gets from that group and the ones above it ([groups]: those of its account and vault). */

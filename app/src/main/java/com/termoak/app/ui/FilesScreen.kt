@@ -177,6 +177,8 @@ fun filesSourceOf(app: TermoakApp, host: SshHost): FilesSource =
  */
 fun filesSourceOf(session: TermSession, title: String): FilesSource? = when (session) {
     is LocalTerminal -> session.connection()?.let { FilesSource.Terminal(title, it, session.hostId, session.accountId) }
+        // A Mosh terminal that outlived its SSH connection: another one.
+        ?: session.hostId?.takeIf { session.mosh }?.let { FilesSource.Connect(title, it, session.accountId) }
     is ServerTerminal -> session.hostId?.takeIf { session.live.value.isOwner }?.let {
         FilesSource.Server(title, it, session.accountId)
     }
